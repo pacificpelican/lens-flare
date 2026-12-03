@@ -1,0 +1,78 @@
+.loading-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  min-height: 100vh;
+  font-size: 1.125rem;
+  color: #6b7280;
+}
+
+/* One 5s cycle: idle, the iris closes, a flash fires, it reopens, then a ~2s pause. */
+.loading-shutter {
+  position: relative;
+  width: 80px;
+  height: 80px;
+}
+
+.loading-shutter-logo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: loading-shutter-twist 5s ease-in-out infinite;
+}
+
+.loading-shutter-iris,
+.loading-shutter-flash {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* Covers the blades inside the logo's white ring, matching the logo purple. */
+.loading-shutter-iris {
+  width: 76%;
+  height: 76%;
+  margin: -38% 0 0 -38%;
+  background: #7735e4;
+  transform: scale(0);
+  animation: loading-shutter-iris 5s ease-in-out infinite;
+}
+
+.loading-shutter-flash {
+  width: 20%;
+  height: 20%;
+  margin: -10% 0 0 -10%;
+  background: radial-gradient(circle, #fff 0%, rgba(255, 244, 214, 0.9) 35%, rgba(255, 244, 214, 0) 70%);
+  opacity: 0;
+  animation: loading-shutter-flash 5s ease-out infinite;
+}
+
+@keyframes loading-shutter-twist {
+  0%, 20% { transform: rotate(0deg); }
+  36%, 42% { transform: rotate(-30deg); }
+  58%, 100% { transform: rotate(0deg); }
+}
+
+@keyframes loading-shutter-iris {
+  0%, 20% { transform: scale(0); }
+  36%, 42% { transform: scale(1); }
+  58%, 100% { transform: scale(0); }
+}
+
+@keyframes loading-shutter-flash {
+  0%, 41% { opacity: 0; transform: scale(0.5); }
+  44% { opacity: 1; transform: scale(3); }
+  54%, 100% { opacity: 0; transform: scale(5); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-shutter-logo,
+  .loading-shutter-iris,
+  .loading-shutter-flash {
+    animation: none;
+  }
+}

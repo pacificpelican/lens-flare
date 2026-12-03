@@ -9,13 +9,14 @@ import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { GalleryPage } from './pages/GalleryPage';
 import { PhotoDetailPage } from './pages/PhotoDetailPage';
 import { Footer } from './components/Footer';
+import { LoadingScreen } from './components/LoadingScreen';
 import './App.css';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
 
   if (isLoading) {
-    return <div className="loading">Loading...</div>;
+    return <LoadingScreen />;
   }
 
   if (!isAuthenticated) {
@@ -29,7 +30,7 @@ function AppRoutes() {
   const { isAuthenticated, isLoading } = useAuth();
 
   if (isLoading) {
-    return <div className="loading">Loading...</div>;
+    return <LoadingScreen />;
   }
 
   return (

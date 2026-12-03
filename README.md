@@ -23,7 +23,7 @@ A desktop-first web app for archiving, organizing, and editing digital photos wi
 - TypeScript
 - JWT-based authentication with refresh tokens
 - Sharp (image processing & resizing)
-- ExifParser (EXIF data extraction)
+- ExifParser (EXIF data extraction), with an Exifr fallback for malformed optional metadata sections (such as Rewindpix interoperability pointers). Original files are not modified; reopening an existing photo also retries extraction for its info panel.
 
 **Database:**
 - **Local Dev**: SQLite (zero-config)

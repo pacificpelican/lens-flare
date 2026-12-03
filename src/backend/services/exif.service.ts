@@ -1,4 +1,5 @@
 import ExifParser from 'exif-parser';
+import exifr from 'exifr';
 import fs from 'fs/promises';
 
 export interface ExifData {
@@ -38,15 +39,33 @@ export class ExifService {
   async extractExif(filePath: string): Promise<ExifData | null> {
     try {
       const buffer = await fs.readFile(filePath);
-      const parser = ExifParser.create(buffer);
-      const result = parser.parse();
+      let tags: Record<string, unknown>;
+      let rawTags: Record<string, unknown>;
+      try {
+        tags = ExifParser.create(buffer).parse().tags;
+        rawTags = ExifParser.create(buffer).enableSimpleValues(false).parse().tags;
+      } catch (error) {
+        // Some cameras write invalid optional IFD pointers; retain their readable tags.
+        const options = { translateValues: false, reviveValues: false, silentErrors: false, interop: false };
+        const recovered: unknown = await exifr.parse(buffer, options);
+        if (!recovered || typeof recovered !== 'object' || Array.isArray(recovered) || Object.keys(recovered).length === 0) {
+          throw error;
+        }
+        rawTags = recovered as Record<string, unknown>;
+        tags = {
+          ...rawTags,
+          ISOSpeedRatings: rawTags.ISO,
+          FocalLengthIn35mmFilm: rawTags.FocalLengthIn35mmFormat,
+          GPSLatitude: rawTags.latitude,
+          GPSLongitude: rawTags.longitude,
+        };
+        console.warn(`Recovered EXIF data in ${filePath} using fallback parser:`, error instanceof Error ? error.message : 'unknown error');
+      }
 
-      if (!result.tags || Object.keys(result.tags).length === 0) {
+      if (Object.keys(tags).length === 0) {
         return null;
       }
 
-      const tags = result.tags;
-      const rawTags = ExifParser.create(buffer).enableSimpleValues(false).parse().tags;
       return {
         make: tags.Make ? String(tags.Make) : undefined,
         model: tags.Model ? String(tags.Model) : undefined,
@@ -67,7 +86,7 @@ export class ExifService {
         gpsLatitude: tags.GPSLatitude ? Number(tags.GPSLatitude) : undefined,
         gpsLongitude: tags.GPSLongitude ? Number(tags.GPSLongitude) : undefined,
         gpsAltitude: tags.GPSAltitude ? Number(tags.GPSAltitude) : undefined,
-        flash: tags.Flash ? Number(tags.Flash) : undefined,
+        flash: typeof tags.Flash === 'number' ? tags.Flash : undefined,
         whiteBalance: tags.WhiteBalance ? Number(tags.WhiteBalance) : undefined,
         meteringMode: tags.MeteringMode ? Number(tags.MeteringMode) : undefined,
         exposureProgram: tags.ExposureProgram ? Number(tags.ExposureProgram) : undefined,

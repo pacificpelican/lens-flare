@@ -115,15 +115,15 @@ lens-flare/
 
 | File | Purpose |
 |------|---------|
-| [src/backend/server.ts](file:///C:/Users/d/Developer/lens-flare/src/backend/server.ts) | App bootstrap, middleware setup |
-| [src/backend/db/database.ts](file:///C:/Users/d/Developer/lens-flare/src/backend/db/database.ts) | SQLite + MySQL abstraction |
-| [src/backend/services/auth.service.ts](file:///C:/Users/d/Developer/lens-flare/src/backend/services/auth.service.ts) | Auth logic (hashing, JWT, tokens) |
-| [src/backend/controllers/auth.controller.ts](file:///C:/Users/d/Developer/lens-flare/src/backend/controllers/auth.controller.ts) | Request handlers |
-| [src/shared/types.ts](file:///C:/Users/d/Developer/lens-flare/src/shared/types.ts) | TypeScript interfaces |
-| [src/frontend/src/App.tsx](file:///C:/Users/d/Developer/lens-flare/src/frontend/src/App.tsx) | React root component |
-| [src/frontend/src/index.css](file:///C:/Users/d/Developer/lens-flare/src/frontend/src/index.css) | Design tokens + base styles |
-| [README.md](file:///C:/Users/d/Developer/lens-flare/README.md) | Setup & development guide |
-| [docs/ARCHITECTURE_DECISIONS.md](file:///C:/Users/d/Developer/lens-flare/docs/ARCHITECTURE_DECISIONS.md) | Architecture decisions (ADRs) |
+| [src/backend/server.ts](../src/backend/server.ts) | App bootstrap, middleware setup |
+| [src/backend/db/database.ts](../src/backend/db/database.ts) | SQLite + MySQL abstraction |
+| [src/backend/services/auth.service.ts](../src/backend/services/auth.service.ts) | Auth logic (hashing, JWT, tokens) |
+| [src/backend/controllers/auth.controller.ts](../src/backend/controllers/auth.controller.ts) | Request handlers |
+| [src/shared/types.ts](../src/shared/types.ts) | TypeScript interfaces |
+| [src/frontend/src/App.tsx](../src/frontend/src/App.tsx) | React root component |
+| [src/frontend/src/index.css](../src/frontend/src/index.css) | Design tokens + base styles |
+| [README.md](../README.md) | Setup & development guide |
+| [docs/ARCHITECTURE_DECISIONS.md](ARCHITECTURE_DECISIONS.md) | Architecture decisions (ADRs) |
 
 ---
 

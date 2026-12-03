@@ -8,6 +8,33 @@ A desktop-first web app for archiving, organizing, and editing digital photos wi
 
 ✅ **Core Features Complete** — Photo archiving, AI descriptions, editing, webcam capture, and user management are fully implemented. Continuing refinement and browser compatibility work.
 
+## Contents
+
+- [Features at a Glance](#features-at-a-glance)
+- [Architecture Overview](#architecture-overview)
+- [Site Layout](#site-layout)
+- [Database Schema](#database-schema)
+- [Authentication Flow](#authentication-flow)
+- [API Routes](#api-routes)
+- [Setup & Development](#setup--development)
+- [Configuration](#configuration)
+- [Testing](#testing)
+- [Deployment](#deployment)
+- [Documentation](#documentation)
+
+## Features at a Glance
+
+- **Archive photos**: upload one or many photos at once (up to 50 per request, 500 MB per file) or take them with your webcam or phone camera.
+- **Supported formats**: JPEG, PNG, WebP, AVIF, GIF, and HEIC/HEIF (iPhone photos), plus Canon CRW/CR2, Nikon NEF, and Sony ARW raw files. Which raw files can be shown in the browser depends on what Sharp can decode.
+- **Keep originals**: the uploaded file is never modified. HEIC photos get an additional JPEG copy for viewing in the browser. Edits are saved as a separate version and can be reverted.
+- **EXIF metadata**: camera, lens, exposure, ISO, focal length, GPS, and dates are read automatically and shown in the photo info panel.
+- **AI descriptions**: a vision model (local Ollama, OpenAI, or Anthropic) writes a description of each upload. The AI provider is optional.
+- **Organize & find**: titles, descriptions, and tags, plus text search and filters for tag, date range, camera model, and ISO.
+- **Edit**: in-browser editor with crop, rotate, brightness/contrast, saturation/hue, filters, and undo/redo.
+- **Export & print**: export to JPEG, PNG, WebP, AVIF, or TIFF with optional resize and watermark text, or download a PDF contact sheet of the photo plus its metadata.
+- **Accounts**: JWT login with refresh tokens, invite-code or open registration, email password reset, and full account deletion.
+- **Experimental image generation**: generate an image from a text prompt with an Ollama image model (macOS only).
+
 ## Architecture Overview
 
 ### Tech Stack
@@ -42,34 +69,64 @@ A desktop-first web app for archiving, organizing, and editing digital photos wi
 ```
 lens-flare/
 ├── src/
-│   ├── backend/              # Node.js Express server
-│   │   ├── db/               # Database abstraction & schema
-│   │   ├── services/         # Business logic (auth, photo, AI)
-│   │   ├── controllers/      # Request handlers
-│   │   ├── routes/           # API endpoint definitions
-│   │   ├── middleware/       # Express middleware (auth, etc)
-│   │   ├── config.ts         # Environment & config management
-│   │   └── server.ts         # App bootstrap
+│   ├── backend/                  # Node.js Express server
+│   │   ├── db/                   # IDatabase abstraction (SQLite/MySQL) & schema/migrations
+│   │   ├── controllers/          # Request handlers (auth, photo)
+│   │   ├── routes/               # API endpoint definitions + upload (multer) config
+│   │   ├── middleware/           # JWT auth, account-operation coordination
+│   │   ├── services/             # Business logic:
+│   │   │   ├── auth.service.ts, password-reset.service.ts, email.service.ts
+│   │   │   ├── photo.service.ts, photo-files.service.ts   # records & file versions
+│   │   │   ├── exif.service.ts, heif.service.ts           # metadata & HEIC decoding
+│   │   │   ├── image-processing.service.ts, watermark.service.ts
+│   │   │   ├── photo-pdf.service.ts                       # PDF contact sheets
+│   │   │   └── ai-description.service.ts, ai-image.service.ts
+│   │   ├── config.ts             # Environment & config management
+│   │   └── server.ts             # App bootstrap
 │   │
-│   ├── frontend/             # React + Vite SPA
+│   ├── frontend/                 # React + Vite SPA
+│   │   ├── public/images/        # Logos (incl. the loading-screen logo)
 │   │   ├── src/
-│   │   │   ├── components/   # Reusable UI components
-│   │   │   ├── pages/        # Page-level components
-│   │   │   ├── hooks/        # Custom React hooks
-│   │   │   ├── App.tsx       # Root component
-│   │   │   └── main.tsx      # Entry point
-│   │   ├── vite.config.ts
+│   │   │   ├── pages/            # Route-level pages (see Site Layout)
+│   │   │   ├── components/       # Dialogs, editor, grid, camera, loading screen, etc.
+│   │   │   ├── context/          # AuthContext (session state)
+│   │   │   ├── services/api.ts   # Axios client with token refresh
+│   │   │   ├── App.tsx           # Routes
+│   │   │   └── main.tsx          # Entry point
+│   │   ├── vite.config.ts        # Dev server (port 5173, proxies /api → 3000)
 │   │   ├── tailwind.config.js
 │   │   └── index.html
 │   │
-│   └── shared/               # Shared types & interfaces
-│       └── types.ts          # TypeScript type definitions
+│   └── shared/                   # Code shared by backend & frontend
+│       ├── types.ts              # API & model types
+│       ├── photo-files.ts        # Which file version to view/export
+│       ├── export-options.ts     # Export limits (watermark length, max size)
+│       └── image-generation.ts   # Prompt limits
 │
-├── .env.example              # Environment template
-├── package.json              # Root dependencies
-├── tsconfig.json             # TypeScript config
+├── tests/                        # node:test suites (*.test.mjs)
+├── docs/                         # Architecture notes & phase history (see Documentation)
+├── uploads/                      # Stored photo files (created at startup)
+├── .env.example                  # Environment template
+├── package.json
+├── tsconfig.json / tsconfig.backend.json
 └── README.md
 ```
+
+## Site Layout
+
+The frontend is a single-page app built with React Router ([App.tsx](src/frontend/src/App.tsx)). A short animated loading screen shows while the app checks the saved session.
+
+| Path | Page | Access | What's there |
+|------|------|--------|--------------|
+| `/` | Landing page | Public (signed-in users go to `/gallery`) | Marketing overview, sign-in modal, and a camera you can use without an account (download/share the shot) |
+| `/login` | Login / register | Public | Sign-in form; `?mode=register` opens the registration form (invite code when required) |
+| `/register` | Register | Public | Account registration |
+| `/forgot-password` | Forgot password | Public (requires email to be configured) | Request a reset email |
+| `/reset-password?token=…` | Reset password | Public | Set a new password from the emailed link |
+| `/gallery` | Gallery | Signed in | Contact-sheet grid, upload, camera, search, filters, PDF print of the filtered results, image generation, settings |
+| `/photo/:photoId` | Photo detail | Signed in | Full image, EXIF info panel, title/description/tags editing, AI description, image editor, revert to original, export, single-photo PDF, delete |
+
+The **Settings** dialog (from the gallery or photo page) includes terms, privacy, system/debug info, and account deletion. Every page except the landing page shows the shared footer.
 
 ## Database Schema
 
@@ -105,37 +162,73 @@ lens-flare/
 - `expires_at`
 - `created_at`
 
+### Password Reset Tokens
+- `id` (UUID, PK)
+- `user_id` (FK → users)
+- `token` (unique)
+- `expires_at`, `used_at`
+- `created_at`
+
+The schema is created on startup ([schema.ts](src/backend/db/schema.ts)). Columns added later, such as `display_filename` and `edited_filename`, are added to existing databases automatically.
+
 ## Authentication Flow
 
 1. **Register/Login** → Generate JWT access token + refresh token
 2. **Access Token** → 15-minute lifetime, sent in `Authorization: Bearer` header
 3. **Refresh Token** → 7-day lifetime, stored in httpOnly cookie
-4. **Token Expiry** → Client uses refresh token to silently obtain new access token
-5. **Logout** → Revoke all refresh tokens for user
+4. **Token Expiry** → On a 401, the client calls `POST /api/auth/refresh` with the cookie, retries the request, and queues concurrent requests until the refresh completes
+5. **Logout** → Revoke all refresh tokens for user and clear the cookie
 
 ## API Routes
 
-### Auth
-- `POST /api/auth/register` — Register new user
-- `POST /api/auth/login` — Login user
-- `POST /api/auth/logout` — Logout (requires auth)
-- `GET /api/auth/me` — Get current user profile (requires auth)
-- `GET /api/auth/config` — Get public app configuration (signups, email enabled)
-- `POST /api/auth/forgot-password` — Request password reset
-- `POST /api/auth/validate-reset-token` — Validate password reset token
-- `POST /api/auth/reset-password` — Complete password reset
-- `DELETE /api/auth/me` — Delete account (requires password)
+All responses are JSON in the form `{ success, data?, error? }` unless noted. 🔒 means the route requires an `Authorization: Bearer <access token>` header. In development, Vite proxies `/api` from port 5173 to the backend on port 3000.
 
-### Photos
-- `GET /api/photos` — List user photos (paginated, sorted by upload date)
-- `GET /api/photos/:id` — Get single photo with EXIF & tags
-- `POST /api/photos` — Upload new photo(s)
-- `PUT /api/photos/:id` — Update photo title, descriptions, tags
-- `DELETE /api/photos/:id` — Delete photo
-- `GET /api/photos/print` — Export photos to PDF with metadata
-- `POST /api/photos/:id/export` — Export a photo in a chosen format, optionally with bottom-right watermark text (`watermarkText`, up to 200 characters). Uses the edited version if one exists, otherwise the original. This does not change the stored photo.
-- `POST /api/photos/:id/replace` — Save an edited version (the original is kept)
-- `POST /api/photos/:id/revert` — Discard the edited version and return to the original
+### Auth — `/api/auth`
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/config` | | Public app configuration: `allowOpenSignups`, `requiresInviteCode`, `emailEnabled` |
+| `POST` | `/register` | | Create an account. Body: `email`, `password`, optional `username`, `inviteCode`. Sets the refresh cookie |
+| `POST` | `/login` | | Sign in. Body: `email`, `password`. Returns the user and an access token, and sets the refresh cookie |
+| `POST` | `/refresh` | cookie | Exchange the `refresh_token` cookie for a new access token |
+| `POST` | `/logout` | 🔒 | Revoke the user's refresh tokens and clear the cookie |
+| `GET` | `/me` | 🔒 | Current user profile |
+| `DELETE` | `/me` | 🔒 | Delete the account and all photo data. Body: `password` |
+| `POST` | `/forgot-password` | | Send a password reset email. Body: `email` |
+| `POST` | `/validate-reset-token` | | Check a reset token. Body: `token` |
+| `POST` | `/reset-password` | | Set a new password. Body: `token`, `newPassword` |
+
+### Photos — `/api/photos`
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/` | 🔒 | List photos. Query: `page` (1), `perPage` (20), `sortBy` (`upload_date`\|`created_at`), `sortOrder` (`asc`\|`desc`), plus the filters below |
+| `GET` | `/options/filters` | 🔒 | Available tags, camera models, and ISO values for the filter panel |
+| `POST` | `/upload` | 🔒 | Upload photos as `multipart/form-data`: field `photo` (up to 50 files, 500 MB each) and optional `title`. Extracts EXIF data, creates a browser-viewable copy of HEIC files, and requests an AI description |
+| `POST` | `/generate` | 🔒 | Experimental: generate an image from `prompt` with the Ollama image model and add it to the gallery |
+| `GET` | `/print` | 🔒 | Download a PDF of every photo matching the filters (all pages of results). Returns `application/pdf` |
+| `GET` | `/:id` | 🔒 | Photo detail with EXIF data and tags |
+| `GET` | `/:id/print` | 🔒 | Download a single-photo PDF with its metadata |
+| `PUT` | `/:id` | 🔒 | Update `title`, `user_description`, `ai_description` |
+| `DELETE` | `/:id` | 🔒 | Delete the photo record and all of its files (original, display copy, edit) |
+| `POST` | `/:id/tags` | 🔒 | Add a tag. Body: `tag_name` |
+| `DELETE` | `/:id/tags/:tagId` | 🔒 | Remove a tag |
+| `POST` | `/:id/replace` | 🔒 | Save an edited version (`multipart/form-data`, field `file`). The original is kept, and its EXIF data is copied into the edit |
+| `POST` | `/:id/revert` | 🔒 | Discard the edited version and show the original again |
+| `POST` | `/:id/export` | 🔒 | Export the latest version (the edit if one exists, otherwise the original) as a file download. Body: `format` (`jpeg`\|`png`\|`webp`\|`avif`\|`tiff`, default `jpeg`), `quality` (1–100, default 80), optional `resize` `{ width, height }` (1–16383 px) and `watermarkText` (≤ 200 characters, drawn bottom-right). The stored photo is not changed |
+| `GET` | `/files/:filename` | | Serve a stored file by its generated filename |
+
+**Filters** (for `GET /` and `GET /print`): `search` (matches title, user description, and AI description), `tags` (repeatable), `startDate`, `endDate`, `cameraModel`, `iso`.
+
+### Other
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/health` | Health check |
+| `GET` | `/api/system-info` | Database type, AI provider/model, and environment (shown in Settings) |
+| `GET` | `/uploads/*` | Static access to the uploads directory |
+
+> Stored files use random generated names and are served without authentication, so anyone who has a file's URL can view it.
 
 ## Setup & Development
 
@@ -209,13 +302,21 @@ See `.env.example` for all options. Key variables:
 |----------|-------------|---------|
 | `NODE_ENV` | Environment | `development` |
 | `PORT` | Server port | `3000` |
+| `HOST` | Server bind address | `0.0.0.0` |
+| `CORS_ORIGIN` | Comma-separated allowed frontend origins | `http://localhost:5173,http://localhost:5174` |
+| `APP_URL` | Public app URL used in password reset links | `http://localhost:5173` |
+| `JWT_SECRET`, `REFRESH_TOKEN_SECRET` | Token signing secrets (**required**) | — |
 | `DATABASE_TYPE` | `sqlite` or `mysql` | `sqlite` |
 | `SQLITE_PATH` | SQLite file path | `lens-flare.db` |
 | `AI_ENABLED` | Enable AI features | `true` |
-| `AI_PROVIDER` | `ollama`, `openai`, `anthropic` | `ollama` |
+| `AI_PROVIDER` | `ollama`, `openai`, `anthropic`, `none` | `ollama` |
 | `OLLAMA_ENDPOINT` | Local Ollama server | `http://localhost:11434` |
 | `OLLAMA_MODEL` | Ollama vision model for photo descriptions | `llava:latest` |
 | `OLLAMA_IMAGE_MODEL` | Ollama model for generating images from prompts | `x/flux2-klein:4b` |
+| `ALLOW_OPEN_SIGNUPS` | `false` requires an invite code to register | `true` |
+| `INVITE_CODES` | Comma-separated invite codes | (empty) |
+| `EMAIL_PROVIDER` | `mailgun`, `smtp`, or `none` (disables password reset) | see `.env.example` |
+| `EMAIL_FROM` | Sender address for emails | — |
 
 ### Database Configuration
 
@@ -332,6 +433,10 @@ OPENAI_MODEL=gpt-4-vision
 - [x] Password reset via email (configurable providers: Mailgun, SMTP)
 - [x] Registration controls (open signup, invite codes)
 - [x] Email feature toggle (gracefully disable password reset if no email configured)
+- [x] HEIC/HEIF (iPhone) photo support
+- [x] Preserved originals with separate edited versions and revert
+- [x] Export resizing and watermark text
+- [x] Experimental prompt-to-image generation (Ollama)
 
 ### 🚧 In Progress
 - [ ] Browser compatibility refinements (camera rendering on Edge/Firefox)
@@ -342,6 +447,8 @@ OPENAI_MODEL=gpt-4-vision
 - [ ] Advanced AI features (auto-tagging, smart organization)
 - [ ] Offline sync support
 - [ ] Mobile app (Electron/React Native)
+- [ ] Docker image
+- [ ] Configurable API/file base URL for non-localhost deployments
 
 ## Development Notes
 
@@ -366,24 +473,59 @@ Use the `db.query<T>()` and `db.run()` methods from the unified `IDatabase` inte
 
 ## Testing
 
-Run the account deletion regression tests with:
+Run the backend test suites (builds the backend, then runs `node --test tests/*.test.mjs`):
 
 ```bash
 npm test
 ```
 
-Further unit and end-to-end test coverage is planned.
+| Suite | Covers |
+|-------|--------|
+| `tests/account-deletion.test.mjs` | Account deletion removes only that user's data and files, and is coordinated with in-flight operations |
+| `tests/photo-exif.test.mjs` | EXIF capture dates, recovering metadata for existing files, and HEIC EXIF/colour profiles |
+| `tests/photo-versions.test.mjs` | Migration of the version columns, edits stored beside preserved originals, and revert |
+| `tests/photo-pdf.test.mjs` | Filtered multi-page PDF export with metadata |
+| `tests/photo-watermark.test.mjs` | Watermarked exports in every format, orientation, and small images |
+| `tests/image-generation.test.mjs` | Image model streaming, error handling, and saving generated images |
+
+Frontend changes are checked with `npm run build:frontend`. Frontend unit tests and end-to-end tests are planned.
 
 ## Deployment
 
-### Docker
 ```bash
-docker build -t lens-flare .
-docker run -e DATABASE_TYPE=mysql -p 3000:3000 lens-flare
+npm run build                  # → dist/backend/ and src/frontend/dist/
+NODE_ENV=production node dist/backend/server.js
 ```
 
-### Standalone (Electron)
-The backend can be packaged with Electron for a desktop app using the Node process.
+- The backend serves only the API and uploaded files. Host `src/frontend/dist/` on a static web server, forward `/api` to the backend, and set `CORS_ORIGIN` and `APP_URL` to the public frontend URL.
+- Use MySQL/MariaDB (`DATABASE_TYPE=mysql`) for multi-user deployments, and back up the `uploads/` directory as well as the database.
+- Run a single backend process (see [Deleting an Account](#deleting-an-account)).
+- Known limitation: the gallery and photo pages currently load images from `http://localhost:3000/api/photos/files/…`, so these URLs must be changed for a deployment on another host.
+- There is no Dockerfile or Electron package in the repository yet. Both are on the roadmap below.
+
+## Documentation
+
+Design notes and the history of each build phase are in [`docs/`](docs/):
+
+**Architecture & planning**
+- [Architecture Decisions](docs/ARCHITECTURE_DECISIONS.md): ADRs covering the database abstraction, auth, and tech stack
+- [Frontend Plan](docs/FRONTEND_PLAN.md): original frontend roadmap
+- [Session Summary](docs/SESSION_SUMMARY.md): initial architecture discussion and project setup
+
+**Phase history**
+
+| Phase | Topic | Documents |
+|-------|-------|-----------|
+| 1 | Architecture & auth UI | [Summary](docs/PHASE_1_SUMMARY.md) |
+| 2 | Photo management (CRUD & gallery) | [Summary](docs/PHASE_2_SUMMARY.md) |
+| 3 | EXIF, AI descriptions, image processing | [Summary](docs/PHASE_3_SUMMARY.md) |
+| 4 | Camera capture | [Summary](docs/PHASE_4_SUMMARY.md) · [Quick start](docs/PHASE_4_QUICKSTART.md) · [Checkpoint](docs/SESSION_CHECKPOINT.md) |
+| 5 | Search & filtering | [Summary](docs/PHASE_5_SUMMARY.md) · [Quick start](docs/PHASE_5_QUICKSTART.md) · [Checkpoint](docs/PHASE_5_CHECKPOINT.md) |
+| 6 | Image editor | [Summary](docs/PHASE_6_SUMMARY.md) · [Quick start](docs/PHASE_6_QUICKSTART.md) · [Checkpoint](docs/PHASE_6_CHECKPOINT.md) |
+| 7 | Editor: crop, undo/redo, colour | [Summary](docs/PHASE_7_SUMMARY.md) · [Quick start](docs/PHASE_7_QUICKSTART.md) · [Checkpoint](docs/PHASE_7_CHECKPOINT.md) |
+| 9 | Landing page & auth modal | [Summary](docs/PHASE_9_SUMMARY.md) · [Completion notes](docs/PHASE_9_COMPLETE.md) · [Checkpoint](docs/CHECKPOINT_PHASE_9.md) |
+
+The phase documents are historical snapshots: later work (e.g. HEIC support, preserved originals, PDF export, watermarks) is described in this README rather than in a phase doc.
 
 ## Credits
 
@@ -391,5 +533,4 @@ The backend can be packaged with Electron for a desktop app using the Node proce
 
 ## License
 
-ISC
-5. **Testing** — Add test suite for critical paths
+ISC — see [LICENSE.md](LICENSE.md). Note that the `heic-decode`/`libheif-js` dependency is LGPL-3.0.

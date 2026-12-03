@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import sqlite3 from 'sqlite3';
+import sharp from 'sharp';
 import { AccountOperations } from '../dist/backend/middleware/account-operations.js';
 
 test('account deletion removes only the authenticated user and their data', async () => {
@@ -84,6 +85,14 @@ test('account deletion removes only the authenticated user and their data', asyn
     const retryPhoto = await upload(first.access_token);
     const retryFile = path.join(directory, 'uploads', retryPhoto.filename);
     await stat(retryFile);
+    const editForm = new FormData();
+    const editedJpeg = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#808080' } }).jpeg().toBuffer();
+    editForm.append('file', new Blob([editedJpeg], { type: 'image/jpeg' }), 'edited.jpg');
+    const edited = await request(`/api/photos/${retryPhoto.id}/replace`, { method: 'POST', headers: { authorization: `Bearer ${first.access_token}` }, body: editForm });
+    assert.equal(edited.status, 200);
+    const editedFile = path.join(directory, 'uploads', edited.body.data.edited_filename);
+    await stat(editedFile);
+    await stat(retryFile);
 
     const deleted = await removeAccount(first.access_token, 'correct-password');
     assert.equal(deleted.status, 200);
@@ -93,6 +102,7 @@ test('account deletion removes only the authenticated user and their data', asyn
     await assert.rejects(stat(firstFile), { code: 'ENOENT' });
     await assert.rejects(stat(anotherFirstFile), { code: 'ENOENT' });
     await assert.rejects(stat(retryFile), { code: 'ENOENT' });
+    await assert.rejects(stat(editedFile), { code: 'ENOENT' });
     assert.ok((await readFile(secondFile)).length > 0);
 
     const db = new sqlite3.Database(database);

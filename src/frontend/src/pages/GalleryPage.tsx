@@ -237,7 +237,7 @@ export const GalleryPage: React.FC = () => {
             type="file"
             id="photo-input"
             onChange={handleFileSelect}
-            accept="image/*"
+            accept="image/*,.heic,.heif"
             multiple
             className="gallery-input-hidden"
             disabled={uploading}

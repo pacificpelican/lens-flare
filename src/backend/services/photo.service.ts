@@ -35,6 +35,7 @@ export class PhotoService {
   async createPhoto(data: {
     userId: string;
     filename: string;
+    displayFilename?: string | null;
     originalFilename: string;
     title: string;
     mimeType: string;
@@ -47,12 +48,13 @@ export class PhotoService {
     const uploadDate = now;
 
     await this.db.run(
-      `INSERT INTO photos (id, user_id, filename, original_filename, title, ai_description, exif_data, file_size, mime_type, upload_date, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO photos (id, user_id, filename, display_filename, original_filename, title, ai_description, exif_data, file_size, mime_type, upload_date, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         data.userId,
         data.filename,
+        data.displayFilename || null,
         data.originalFilename,
         data.title,
         data.aiDescription || null,
@@ -70,7 +72,7 @@ export class PhotoService {
 
   async getPhoto(photoId: string, userId: string): Promise<Photo> {
     const photos = await this.db.query<StoredPhoto>(
-      `SELECT id, user_id, filename, original_filename, title, user_description, ai_description, 
+      `SELECT id, user_id, filename, display_filename, edited_filename, original_filename, title, user_description, ai_description, 
               exif_data, file_size, mime_type, upload_date, created_at, updated_at
        FROM photos WHERE id = ? AND user_id = ?`,
       [photoId, userId]
@@ -151,7 +153,7 @@ export class PhotoService {
     }
 
     // Build base query
-    let query = `SELECT id, user_id, filename, original_filename, title, user_description, ai_description,
+    let query = `SELECT id, user_id, filename, display_filename, edited_filename, original_filename, title, user_description, ai_description,
               exif_data, file_size, mime_type, upload_date, created_at, updated_at
       FROM photos p WHERE ${whereConditions.join(' AND ')}`;
 
@@ -159,7 +161,7 @@ export class PhotoService {
     if (filters?.tags && filters.tags.length > 0) {
       const tagPlaceholders = filters.tags.map(() => '?').join(',');
       query = `
-        SELECT DISTINCT p.id, p.user_id, p.filename, p.original_filename, p.title, p.user_description, 
+        SELECT DISTINCT p.id, p.user_id, p.filename, p.display_filename, p.edited_filename, p.original_filename, p.title, p.user_description, 
                p.ai_description, p.exif_data, p.file_size, p.mime_type, p.upload_date, p.created_at, p.updated_at
         FROM photos p
         INNER JOIN tags t ON p.id = t.photo_id
@@ -262,52 +264,29 @@ export class PhotoService {
     }
   }
 
-  async updatePhotoFile(
+  /** Records the latest edited version (or clears it with null); the original file is never replaced. */
+  async setEditedFile(
     photoId: string,
     userId: string,
-    data: {
-      filename: string;
-      mimeType: string;
-      fileSize: number;
-      exifData?: Record<string, unknown>;
-      aiDescription?: string;
-    }
+    editedFilename: string | null,
+    aiDescription?: string
   ): Promise<Photo> {
-    const photo = await this.getPhoto(photoId, userId);
-
-    const updates: string[] = [];
-    const params: unknown[] = [];
-
-    updates.push('filename = ?');
-    params.push(data.filename);
-
-    updates.push('mime_type = ?');
-    params.push(data.mimeType);
-
-    updates.push('file_size = ?');
-    params.push(data.fileSize);
-
-    if (data.exifData !== undefined) {
-      updates.push('exif_data = ?');
-      params.push(data.exifData ? JSON.stringify(data.exifData) : null);
-    }
-
-    if (data.aiDescription !== undefined) {
+    const updates = ['edited_filename = ?'];
+    const params: unknown[] = [editedFilename];
+    if (aiDescription !== undefined) {
       updates.push('ai_description = ?');
-      params.push(data.aiDescription);
+      params.push(aiDescription);
     }
-
     updates.push('updated_at = ?');
-    params.push(new Date().toISOString());
-    params.push(photoId);
-    params.push(userId);
+    params.push(new Date().toISOString(), photoId, userId);
 
-    await this.db.run(
-      `UPDATE photos SET ${updates.join(', ')} WHERE id = ? AND user_id = ?`,
-      params
-    );
-
+    const result = await this.db.run(`UPDATE photos SET ${updates.join(', ')} WHERE id = ? AND user_id = ?`, params);
+    if (result.changes === 0) throw new Error('Photo not found');
     return this.getPhoto(photoId, userId);
+  }
+
+  async setDisplayFile(photoId: string, userId: string, displayFilename: string): Promise<void> {
+    await this.db.run(`UPDATE photos SET display_filename = ? WHERE id = ? AND user_id = ?`, [displayFilename, photoId, userId]);
   }
 
   async addTag(photoId: string, userId: string, tagName: string): Promise<Tag> {

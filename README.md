@@ -24,6 +24,8 @@ A desktop-first web app for archiving, organizing, and editing digital photos wi
 - JWT-based authentication with refresh tokens
 - Sharp (image processing & resizing)
 - ExifParser (EXIF data extraction), with an Exifr fallback for malformed optional metadata sections (such as Rewindpix interoperability pointers). Original files are not modified; reopening an existing photo also retries extraction for its info panel.
+- HEIC/HEIF support (e.g. iPhone photos) via `heic-decode` (libheif compiled to WebAssembly, LGPL-3.0), since Sharp's bundled libheif cannot decode HEVC. EXIF and colour profiles are read from the HEIF container directly; a full-resolution sRGB JPEG rendition is stored for viewing, while exports decode the original.
+- Originals are always preserved: editor saves are stored as a separate version (with the original's EXIF copied in and orientation reset), exports use the latest version, and "Revert to Original" discards the edit.
 
 **Database:**
 - **Local Dev**: SQLite (zero-config)
@@ -81,7 +83,9 @@ lens-flare/
 ### Photos
 - `id` (UUID, PK)
 - `user_id` (FK → users)
-- `filename`, `original_filename`
+- `filename` (the untouched original upload), `original_filename`
+- `display_filename` (browser-viewable rendition for HEIC/HEIF originals, nullable)
+- `edited_filename` (latest editor version, nullable)
 - `title`, `user_description`, `ai_description`
 - `exif_data` (JSON)
 - `file_size`, `mime_type`
@@ -129,7 +133,9 @@ lens-flare/
 - `PUT /api/photos/:id` — Update photo title, descriptions, tags
 - `DELETE /api/photos/:id` — Delete photo
 - `GET /api/photos/print` — Export photos to PDF with metadata
-- `POST /api/photos/:id/export` — Export a photo in a chosen format, optionally with bottom-right watermark text (`watermarkText`, up to 200 characters). This does not change the stored photo.
+- `POST /api/photos/:id/export` — Export a photo in a chosen format, optionally with bottom-right watermark text (`watermarkText`, up to 200 characters). Uses the edited version if one exists, otherwise the original. This does not change the stored photo.
+- `POST /api/photos/:id/replace` — Save an edited version (the original is kept)
+- `POST /api/photos/:id/revert` — Discard the edited version and return to the original
 
 ## Setup & Development
 

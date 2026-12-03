@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Photo } from '@shared/types';
+import { getPhotoViewFilename } from '@shared/photo-files';
 import apiClient from '../../services/api';
 import './PhotoGrid.css';
 
@@ -18,7 +19,7 @@ export const PhotoGrid: React.FC<PhotoGridProps> = ({ photos, isLoading, onPhoto
     // Generate URLs for each photo
     const urls: Record<string, string> = {};
     photos.forEach((photo) => {
-      urls[photo.id] = `http://localhost:3000/api/photos/files/${photo.filename}`;
+      urls[photo.id] = `http://localhost:3000/api/photos/files/${getPhotoViewFilename(photo)}`;
     });
     setPhotoUrls(urls);
   }, [photos]);

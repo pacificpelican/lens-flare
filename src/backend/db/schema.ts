@@ -19,6 +19,8 @@ export async function initializeSchema(db: IDatabase): Promise<void> {
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
       filename TEXT NOT NULL,
+      display_filename TEXT,
+      edited_filename TEXT,
       original_filename TEXT NOT NULL,
       title TEXT NOT NULL,
       user_description TEXT,
@@ -32,6 +34,16 @@ export async function initializeSchema(db: IDatabase): Promise<void> {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     )
   `);
+
+  // Columns added after the initial schema. Neither SQLite nor MySQL supports
+  // ADD COLUMN IF NOT EXISTS, so an existing column is detected by its error.
+  for (const column of ['display_filename', 'edited_filename']) {
+    try {
+      await db.run(`ALTER TABLE photos ADD COLUMN ${column} TEXT`);
+    } catch (error) {
+      if (!/duplicate column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    }
+  }
 
   // Create index for photos query optimization
   await db.run(`

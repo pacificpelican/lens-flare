@@ -8,6 +8,7 @@ import { initializeSchema } from '../dist/backend/db/schema.js';
 import { PhotoService } from '../dist/backend/services/photo.service.js';
 import { ExifService } from '../dist/backend/services/exif.service.js';
 import { PhotoController } from '../dist/backend/controllers/photo.controller.js';
+import { isHeif, readHeifMetadata } from '../dist/backend/services/heif.service.js';
 
 function jpegWithInvalidInteropPointer(littleEndian = false) {
   const tiff = Buffer.alloc(512);
@@ -147,6 +148,49 @@ test('photo responses normalize stored EXIF and recover dates for existing files
     assert.equal(result.body.data.exif_data['Date Taken'], '2026-10-26 17:28:12 (camera time; timezone not shown)');
   } finally {
     await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+function heifWithExif(exifTiff, icc) {
+  const u16 = (value) => { const b = Buffer.alloc(2); b.writeUInt16BE(value); return b; };
+  const u32 = (value) => { const b = Buffer.alloc(4); b.writeUInt32BE(value); return b; };
+  const box = (type, ...parts) => { const body = Buffer.concat(parts); return Buffer.concat([u32(body.length + 8), Buffer.from(type, 'latin1'), body]); };
+  const fullBox = (type, version, ...parts) => box(type, Buffer.from([version, 0, 0, 0]), ...parts);
+  const infe = (id, type) => fullBox('infe', 2, u16(id), u16(0), Buffer.from(`${type}\0`, 'latin1'));
+  const exifItem = Buffer.concat([u32(0), exifTiff]);
+  return Buffer.concat([
+    box('ftyp', Buffer.from('heic', 'latin1'), u32(0), Buffer.from('mif1heic', 'latin1')),
+    fullBox('meta', 0,
+      fullBox('hdlr', 0, u32(0), Buffer.from('pict', 'latin1'), Buffer.alloc(13)),
+      fullBox('pitm', 0, u16(1)),
+      fullBox('iinf', 0, u16(2), infe(1, 'hvc1'), infe(2, 'Exif')),
+      // Version 1 iloc: the Exif item is stored in idat (construction method 1).
+      fullBox('iloc', 1, Buffer.from([0x44, 0x00]), u16(1), u16(2), u16(1), u16(0), u16(1), u32(0), u32(exifItem.length)),
+      box('idat', exifItem),
+      box('iprp', box('ipco', box('colr', Buffer.from('prof', 'latin1'), icc)), fullBox('ipma', 0, u32(1), u16(1), Buffer.from([1, 0x81])))
+    ),
+  ]);
+}
+
+test('reads EXIF and the colour profile from HEIC files', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'lens-flare-exif-test-'));
+  try {
+    const tiff = jpegWithInvalidInteropPointer().subarray(12, -2);
+    const icc = Buffer.from('fake ICC profile');
+    const heic = heifWithExif(tiff, icc);
+    assert.equal(isHeif(heic), true);
+    assert.equal(isHeif(Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from('ftypavif\0\0\0\0mif1', 'latin1')])), false);
+    const metadata = readHeifMetadata(heic);
+    assert.deepEqual(metadata.icc, icc);
+    assert.deepEqual(metadata.exif, Buffer.concat([Buffer.from('Exif\0\0'), tiff]));
+
+    const filename = path.join(directory, 'IMG_0001.HEIC');
+    await writeFile(filename, heic);
+    const service = new ExifService();
+    const formatted = service.formatExifForDisplay(await service.extractExif(filename));
+    assert.equal(formatted['Camera Make'], 'Rewindpix');
+    assert.equal(formatted['ISO'], '1219');
+  } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });

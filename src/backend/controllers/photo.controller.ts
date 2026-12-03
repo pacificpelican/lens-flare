@@ -7,10 +7,31 @@ import { PaginatedResponse, Photo, PhotoDetail } from '@shared/types';
 import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
+import sharp from 'sharp';
 import { createPhotoPdf } from '../services/photo-pdf.service.js';
 import { addWatermark } from '../services/watermark.service.js';
 import { MAX_WATERMARK_LENGTH, MAX_EXPORT_DIMENSION } from '../../shared/export-options.js';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/image-generation.js';
+import { getPhotoContentFilename, getPhotoStoredFilenames } from '../../shared/photo-files.js';
+import { isHeif } from '../services/heif.service.js';
+import {
+  copyExifToEditedJpeg,
+  createDisplayRendition,
+  needsDisplayRendition,
+  readProcessableImage,
+} from '../services/photo-files.service.js';
+
+const SAFE_FILENAME = /^[a-z0-9\-_.]+$/i;
+
+async function readFileStart(filePath: string, length = 64): Promise<Buffer> {
+  const handle = await fs.open(filePath, 'r');
+  try {
+    const { bytesRead, buffer } = await handle.read(Buffer.alloc(length), 0, length, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
 
 function getFilters(req: Request) {
   const tags = req.query.tags;
@@ -34,13 +55,55 @@ export class PhotoController {
   ) {}
 
   private async getPhotoWithExif(photoId: string, userId: string): Promise<PhotoDetail> {
-    const photo = await this.photoService.getPhotoDetail(photoId, userId);
+    const photo = await this.ensureDisplayFile(await this.photoService.getPhotoDetail(photoId, userId));
     if (path.basename(photo.filename) !== photo.filename) return photo;
     const exif = await this.exifService.extractExif(path.join(this.uploadDir, photo.filename));
     if (exif) {
       photo.exif_data = { ...photo.exif_data, ...this.exifService.formatExifForDisplay(exif) };
     }
     return photo;
+  }
+
+  /** Creates the missing viewable rendition for HEIC photos uploaded before renditions existed. */
+  private async ensureDisplayFile<T extends Photo>(photo: T): Promise<T> {
+    if (photo.display_filename || !needsDisplayRendition(photo.mime_type) || !SAFE_FILENAME.test(photo.filename)) return photo;
+    try {
+      const displayFilename = await createDisplayRendition(this.uploadDir, photo.filename);
+      await this.photoService.setDisplayFile(photo.id, photo.user_id, displayFilename);
+      return { ...photo, display_filename: displayFilename };
+    } catch (error) {
+      console.warn(`Could not create display image for ${photo.filename}:`, error instanceof Error ? error.message : 'unknown error');
+      return photo;
+    }
+  }
+
+  private async removeFiles(filenames: Array<string | null | undefined>): Promise<void> {
+    for (const filename of new Set(filenames)) {
+      if (!filename || !SAFE_FILENAME.test(filename)) continue;
+      await fs.unlink(path.join(this.uploadDir, filename)).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Confirms an upload's type from its content (browsers often send HEIC as
+   * application/octet-stream) and creates a viewable rendition when needed.
+   */
+  private async prepareUpload(file: Express.Multer.File): Promise<{ mimeType: string; displayFilename?: string }> {
+    const filePath = path.join(this.uploadDir, file.filename);
+    const heif = isHeif(await readFileStart(filePath));
+    let mimeType = file.mimetype;
+    if (heif && !needsDisplayRendition(mimeType)) {
+      mimeType = 'image/heic';
+    } else if (!heif && (needsDisplayRendition(mimeType) || mimeType === 'application/octet-stream' || !mimeType)) {
+      throw new Error('File is not a valid HEIC/HEIF image');
+    }
+    if (!needsDisplayRendition(mimeType)) return { mimeType };
+    try {
+      return { mimeType, displayFilename: await createDisplayRendition(this.uploadDir, file.filename) };
+    } catch (error) {
+      console.warn(`HEIF decode failed for ${file.filename}:`, error instanceof Error ? error.message : 'unknown error');
+      throw new Error('Could not decode HEIC/HEIF image');
+    }
   }
 
   async upload(req: Request, res: Response): Promise<void> {
@@ -66,13 +129,16 @@ export class PhotoController {
       const errors = [];
 
       for (let i = 0; i < files.length; i++) {
+        const file = files[i] as Express.Multer.File;
+        let displayFilename: string | undefined;
         try {
-          const file = files[i];
           const requestTitle = typeof req.body.title === 'string' ? req.body.title : undefined;
-          const filename = (file as Express.Multer.File).filename; // multer generates this
-          const originalFilename = (file as Express.Multer.File).originalname;
-          const mimeType = (file as Express.Multer.File).mimetype;
-          const fileSize = (file as Express.Multer.File).size;
+          const filename = file.filename; // multer generates this
+          const originalFilename = file.originalname;
+          const fileSize = file.size;
+          const prepared = await this.prepareUpload(file);
+          const mimeType = prepared.mimeType;
+          displayFilename = prepared.displayFilename;
 
           // Extract EXIF data
           let exifData: Record<string, unknown> | undefined;
@@ -87,12 +153,12 @@ export class PhotoController {
             console.warn('EXIF extraction warning:', error instanceof Error ? error.message : 'unknown error');
           }
 
-          // Generate AI description (async, don't wait)
+          // Generate AI description from a browser-viewable file (providers cannot read HEIC)
           let aiDescription: string | undefined;
           try {
-            const filePath = path.join(this.uploadDir, filename);
-            const imageBuffer = await fs.readFile(filePath);
-            aiDescription = (await this.aiDescriptionService.generateDescription(imageBuffer, filename)) || undefined;
+            const viewFilename = displayFilename || filename;
+            const imageBuffer = await fs.readFile(path.join(this.uploadDir, viewFilename));
+            aiDescription = (await this.aiDescriptionService.generateDescription(imageBuffer, viewFilename)) || undefined;
           } catch (error) {
             // AI description generation failed - continue without it
             console.warn('AI description warning:', error instanceof Error ? error.message : 'unknown error');
@@ -101,6 +167,7 @@ export class PhotoController {
           const photo = await this.photoService.createPhoto({
             userId: req.user.user_id,
             filename,
+            displayFilename,
             originalFilename,
             title: requestTitle || originalFilename.replace(/\.[^/.]+$/, ''),
             mimeType,
@@ -111,9 +178,10 @@ export class PhotoController {
 
           results.push({ success: true, data: photo });
         } catch (error) {
+          await this.removeFiles([file.filename, displayFilename]);
           errors.push({
             success: false,
-            filename: files[i].originalname,
+            filename: file.originalname,
             error: error instanceof Error ? error.message : 'Unknown error',
           });
         }
@@ -217,7 +285,7 @@ export class PhotoController {
 
       const response: PaginatedResponse<Photo> = {
         success: true,
-        data: photos,
+        data: await Promise.all(photos.map((photo) => this.ensureDisplayFile(photo))),
         pagination: {
           page,
           per_page: perPage,
@@ -361,13 +429,8 @@ export class PhotoController {
       // Delete from database
       await this.photoService.deletePhoto(id, req.user.user_id);
 
-      // Delete file
-      try {
-        const filePath = path.join(this.uploadDir, photo.filename);
-        await fs.unlink(filePath);
-      } catch {
-        // File might not exist, that's ok
-      }
+      // Delete the original and any derived files
+      await this.removeFiles(getPhotoStoredFilenames(photo));
 
       res.status(200).json({ success: true, message: 'Photo deleted' });
     } catch (error) {
@@ -428,7 +491,7 @@ export class PhotoController {
       const { filename } = req.params;
 
       // Security: only allow alphanumeric filenames (multer generates these)
-      if (!/^[a-z0-9\-_.]+$/i.test(filename)) {
+      if (!SAFE_FILENAME.test(filename)) {
         res.status(400).json({ success: false, error: 'Invalid filename' });
         return;
       }
@@ -462,61 +525,84 @@ export class PhotoController {
         return;
       }
 
-      // Get the existing photo to verify ownership
-      const existingPhoto = await this.photoService.getPhotoDetail(id, req.user.user_id);
-      if (!existingPhoto) {
+      const editedFilename = req.file.filename;
+      const editedPath = path.join(this.uploadDir, editedFilename);
+      let existingPhoto: Photo;
+      try {
+        existingPhoto = await this.photoService.getPhoto(id, req.user.user_id);
+      } catch {
+        await this.removeFiles([editedFilename]);
         res.status(404).json({ success: false, error: 'Photo not found' });
         return;
       }
 
-      // Delete old file
+      // The original is kept; the edit is stored as a separate version carrying the original's EXIF.
       try {
-        const oldFilePath = path.join(this.uploadDir, existingPhoto.filename);
-        await fs.unlink(oldFilePath);
-      } catch {
-        // Old file might not exist, that's ok
-      }
-
-      // Update database with new filename
-      const newFilename = req.file.filename;
-      const mimeType = req.file.mimetype;
-      const fileSize = req.file.size;
-
-      // Extract EXIF data from edited image
-      let exifData: Record<string, unknown> | undefined;
-      try {
-        const filePath = path.join(this.uploadDir, newFilename);
-        const exifRaw = await this.exifService.extractExif(filePath);
-        if (exifRaw) {
-          exifData = this.exifService.formatExifForDisplay(exifRaw) as Record<string, unknown>;
+        const edited = await fs.readFile(editedPath);
+        const { format } = await sharp(edited).metadata();
+        if (format === 'jpeg' && SAFE_FILENAME.test(existingPhoto.filename)) {
+          const withExif = await copyExifToEditedJpeg(path.join(this.uploadDir, existingPhoto.filename), edited);
+          if (withExif !== edited) await fs.writeFile(editedPath, withExif);
         }
-      } catch (error) {
-        console.warn('EXIF extraction warning:', error instanceof Error ? error.message : 'unknown error');
+      } catch {
+        await this.removeFiles([editedFilename]);
+        res.status(400).json({ success: false, error: 'Edited file is not a valid image' });
+        return;
       }
 
-      // Generate new AI description for edited image
-      let aiDescription: string | undefined;
+      const aiDescription = await this.describe(editedFilename);
+      let updatedPhoto: Photo;
       try {
-        const filePath = path.join(this.uploadDir, newFilename);
-        const imageBuffer = await fs.readFile(filePath);
-        aiDescription = (await this.aiDescriptionService.generateDescription(imageBuffer, newFilename)) || undefined;
+        updatedPhoto = await this.photoService.setEditedFile(id, req.user.user_id, editedFilename, aiDescription);
       } catch (error) {
-        console.warn('AI description warning:', error instanceof Error ? error.message : 'unknown error');
+        await this.removeFiles([editedFilename]);
+        throw error;
       }
-
-      // Update photo record
-      const updatedPhoto = await this.photoService.updatePhotoFile(id, req.user.user_id, {
-        filename: newFilename,
-        mimeType,
-        fileSize,
-        exifData,
-        aiDescription,
-      });
+      if (existingPhoto.edited_filename !== editedFilename) await this.removeFiles([existingPhoto.edited_filename]);
 
       res.status(200).json({ success: true, data: updatedPhoto });
     } catch (error) {
       console.error('Replace photo error:', error);
       res.status(500).json({ success: false, error: 'Failed to replace photo' });
+    }
+  }
+
+  async revert(req: Request, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({ success: false, error: 'Not authenticated' });
+        return;
+      }
+
+      let photo: Photo;
+      try {
+        photo = await this.photoService.getPhoto(req.params.id, req.user.user_id);
+      } catch {
+        res.status(404).json({ success: false, error: 'Photo not found' });
+        return;
+      }
+      if (!photo.edited_filename) {
+        res.status(200).json({ success: true, data: photo });
+        return;
+      }
+
+      const aiDescription = await this.describe(photo.display_filename || photo.filename);
+      const reverted = await this.photoService.setEditedFile(photo.id, req.user.user_id, null, aiDescription);
+      await this.removeFiles([photo.edited_filename]);
+      res.status(200).json({ success: true, data: reverted });
+    } catch (error) {
+      console.error('Revert photo error:', error);
+      res.status(500).json({ success: false, error: 'Failed to revert photo' });
+    }
+  }
+
+  private async describe(filename: string): Promise<string | undefined> {
+    try {
+      const imageBuffer = await fs.readFile(path.join(this.uploadDir, filename));
+      return (await this.aiDescriptionService.generateDescription(imageBuffer, filename)) || undefined;
+    } catch (error) {
+      console.warn('AI description warning:', error instanceof Error ? error.message : 'unknown error');
+      return undefined;
     }
   }
 
@@ -573,12 +659,13 @@ export class PhotoController {
         return;
       }
 
-      // Read original file
-      const filePath = path.join(this.uploadDir, photo.filename);
-      const imageBuffer = await fs.readFile(filePath);
-
-      // Import Sharp dynamically to avoid circular dependencies
-      const sharp = (await import('sharp')).default;
+      // Export from the latest full-quality version (an edit, else the original)
+      const contentFilename = getPhotoContentFilename(photo);
+      if (!SAFE_FILENAME.test(contentFilename)) {
+        res.status(404).json({ success: false, error: 'Photo file not found' });
+        return;
+      }
+      const imageBuffer = await readProcessableImage(path.join(this.uploadDir, contentFilename));
 
       // Convert and export
       let exportBuffer: Buffer;

@@ -20,6 +20,10 @@ export interface Photo {
   id: string;
   user_id: string;
   filename: string;
+  /** Browser-viewable rendition of an original the browser cannot display (e.g. HEIC). */
+  display_filename: string | null;
+  /** Latest edited version; the original in `filename` is always preserved. */
+  edited_filename: string | null;
   original_filename: string;
   title: string;
   user_description: string | null;

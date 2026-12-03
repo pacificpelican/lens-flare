@@ -4,6 +4,7 @@ import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import { PhotoDetail } from '@shared/types';
+import { getPhotoViewFilename } from '../../shared/photo-files.js';
 
 const require = createRequire(import.meta.url);
 const fontDirectory = path.join(path.dirname(require.resolve('dejavu-fonts-ttf/package.json')), 'ttf');
@@ -46,8 +47,9 @@ export async function createPhotoPdf(photos: PhotoDetail[], owner: string, print
     const imageTop = document.y;
     const imageWidth = document.page.width - document.page.margins.left - document.page.margins.right;
     try {
-      if (path.basename(photo.filename) !== photo.filename) throw new Error('Invalid photo filename');
-      const image = await sharp(path.join(uploadDir, photo.filename)).rotate().resize({ width: 1800, height: 1400, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
+      const viewFilename = getPhotoViewFilename(photo);
+      if (path.basename(viewFilename) !== viewFilename) throw new Error('Invalid photo filename');
+      const image = await sharp(path.join(uploadDir, viewFilename)).rotate().resize({ width: 1800, height: 1400, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
       document.image(image, document.page.margins.left, imageTop, { fit: [imageWidth, 275], align: 'center', valign: 'center' });
     } catch (error) {
       console.warn('PDF image unavailable:', photo.filename, error);

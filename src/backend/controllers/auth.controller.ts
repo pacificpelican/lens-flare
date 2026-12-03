@@ -7,6 +7,7 @@ import { PasswordResetService } from '../services/password-reset.service.js';
 import { IDatabase } from '../db/database.js';
 import { RegisterRequest, LoginRequest, AuthResponse, UserProfile } from '@shared/types';
 import { getConfig } from '../config.js';
+import { getPhotoStoredFilenames } from '../../shared/photo-files.js';
 
 export class AuthController {
   private passwordResetService: PasswordResetService;
@@ -41,15 +42,18 @@ export class AuthController {
         return;
       }
 
-      const photos = await this.db.query<{ filename: string }>(
-        'SELECT filename FROM photos WHERE user_id = ?', [userId]
+      const photos = await this.db.query<{ filename: string; display_filename: string | null; edited_filename: string | null }>(
+        'SELECT filename, display_filename, edited_filename FROM photos WHERE user_id = ?', [userId]
       );
-      for (const photo of photos) {
-        if (path.basename(photo.filename) !== photo.filename || photo.filename === '.' || photo.filename === '..') {
+      const filenames = photos.flatMap(getPhotoStoredFilenames);
+      for (const filename of filenames) {
+        if (path.basename(filename) !== filename || filename === '.' || filename === '..') {
           throw new Error('Invalid stored photo filename');
         }
+      }
+      for (const filename of filenames) {
         try {
-          await fs.unlink(path.join(this.uploadDir, photo.filename));
+          await fs.unlink(path.join(this.uploadDir, filename));
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         }

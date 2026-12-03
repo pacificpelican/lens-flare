@@ -1,6 +1,14 @@
 import ExifParser from 'exif-parser';
 import exifr from 'exifr';
 import fs from 'fs/promises';
+import { isHeif, readHeifMetadata } from './heif.service.js';
+
+/** Both EXIF parsers expect JPEG input, so a HEIF EXIF block is wrapped in a minimal JPEG. */
+function wrapExifInJpeg(exif: Buffer): Buffer {
+  const header = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 0]);
+  header.writeUInt16BE(Math.min(exif.length + 2, 0xffff), 4);
+  return Buffer.concat([header, exif, Buffer.from([0xff, 0xd9])]);
+}
 
 export interface ExifData {
   make?: string;
@@ -38,7 +46,12 @@ export class ExifService {
    */
   async extractExif(filePath: string): Promise<ExifData | null> {
     try {
-      const buffer = await fs.readFile(filePath);
+      let buffer: Buffer = await fs.readFile(filePath);
+      if (isHeif(buffer)) {
+        const { exif } = readHeifMetadata(buffer);
+        if (!exif) throw new Error('HEIF file has no Exif item');
+        buffer = wrapExifInJpeg(exif);
+      }
       let tags: Record<string, unknown>;
       let rawTags: Record<string, unknown>;
       try {
@@ -54,8 +67,6 @@ export class ExifService {
         rawTags = recovered as Record<string, unknown>;
         tags = {
           ...rawTags,
-          ISOSpeedRatings: rawTags.ISO,
-          FocalLengthIn35mmFilm: rawTags.FocalLengthIn35mmFormat,
           GPSLatitude: rawTags.latitude,
           GPSLongitude: rawTags.longitude,
         };
@@ -78,10 +89,10 @@ export class ExifService {
         software: tags.Software ? String(tags.Software) : undefined,
         exposureTime: tags.ExposureTime ? Number(tags.ExposureTime) : undefined,
         fNumber: tags.FNumber ? Number(tags.FNumber) : undefined,
-        iso: tags.ISOSpeedRatings ? Number(tags.ISOSpeedRatings) : undefined,
+        iso: tags.ISO || tags.ISOSpeedRatings ? Number(tags.ISO || tags.ISOSpeedRatings) : undefined,
         focusDistance: tags.SubjectDistance ? Number(tags.SubjectDistance) : undefined,
         focalLength: tags.FocalLength ? Number(tags.FocalLength) : undefined,
-        focalLengthIn35mm: tags.FocalLengthIn35mmFilm ? Number(tags.FocalLengthIn35mmFilm) : undefined,
+        focalLengthIn35mm: tags.FocalLengthIn35mmFormat || tags.FocalLengthIn35mmFilm ? Number(tags.FocalLengthIn35mmFormat || tags.FocalLengthIn35mmFilm) : undefined,
         lensModel: tags.LensModel ? String(tags.LensModel) : undefined,
         gpsLatitude: tags.GPSLatitude ? Number(tags.GPSLatitude) : undefined,
         gpsLongitude: tags.GPSLongitude ? Number(tags.GPSLongitude) : undefined,

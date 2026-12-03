@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { PhotoDetail, Tag } from '@shared/types';
+import { getPhotoViewFilename } from '@shared/photo-files';
 import apiClient from '../services/api';
 import { Button } from '../components/Button.js';
 import { ImageEditor } from '../components/ImageEditor.js';
@@ -26,6 +27,7 @@ export const PhotoDetailPage: React.FC = () => {
   const [isExifExpanded, setIsExifExpanded] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
+  const [isReverting, setIsReverting] = useState(false);
 
   useEffect(() => {
     loadPhoto();
@@ -142,6 +144,21 @@ export const PhotoDetailPage: React.FC = () => {
     }
   };
 
+  const handleRevert = async () => {
+    if (!photoId || isReverting) return;
+    if (!window.confirm('Discard your edits and show the original photo again?')) return;
+    try {
+      setIsReverting(true);
+      await apiClient.post(`/api/photos/${photoId}/revert`);
+      await loadPhoto();
+    } catch (err) {
+      console.error('Failed to revert photo:', err);
+      alert('Failed to revert to the original photo');
+    } finally {
+      setIsReverting(false);
+    }
+  };
+
   const handleExport = async (options: ExportOptions) => {
     if (!photoId) return;
     try {
@@ -180,11 +197,11 @@ export const PhotoDetailPage: React.FC = () => {
 
     try {
       setIsDownloading(true);
-      const blob = await apiClient.get<Blob>(photoUrl, { responseType: 'blob' });
+      const blob = await apiClient.get<Blob>(originalUrl, { responseType: 'blob' });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = photo.filename;
+      link.download = originalDownloadName;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -231,7 +248,9 @@ export const PhotoDetailPage: React.FC = () => {
     );
   }
 
-  const photoUrl = `http://localhost:3000/api/photos/files/${photo.filename}`;
+  const photoUrl = `http://localhost:3000/api/photos/files/${getPhotoViewFilename(photo)}`;
+  const originalUrl = `http://localhost:3000/api/photos/files/${photo.filename}`;
+  const originalDownloadName = photo.original_filename || photo.filename;
 
   return (
     <div className="photo-detail-page">
@@ -387,8 +406,14 @@ export const PhotoDetailPage: React.FC = () => {
             <label className="photo-detail-label">File Info</label>
             <div className="photo-detail-metadata">
               <div className="photo-detail-metadata-row">
-                <span className="photo-detail-metadata-key">Filename:</span>
-                <span className="photo-detail-metadata-value">{photo.filename}</span>
+                <span className="photo-detail-metadata-key">Original:</span>
+                <span className="photo-detail-metadata-value">{photo.original_filename}</span>
+              </div>
+              <div className="photo-detail-metadata-row">
+                <span className="photo-detail-metadata-key">Version:</span>
+                <span className="photo-detail-metadata-value">
+                  {photo.edited_filename ? 'Edited (original preserved)' : 'Original'}
+                </span>
               </div>
               <div className="photo-detail-metadata-row">
                 <span className="photo-detail-metadata-key">Uploaded:</span>
@@ -402,8 +427,8 @@ export const PhotoDetailPage: React.FC = () => {
           {/* Download Button */}
           <div className="photo-detail-section">
             <a
-              href={photoUrl}
-              download={photo.filename}
+              href={originalUrl}
+              download={originalDownloadName}
               className="btn btn-secondary btn-sm photo-detail-download-link"
               onClick={handleDownloadOriginal}
               aria-disabled={isDownloading}
@@ -411,6 +436,11 @@ export const PhotoDetailPage: React.FC = () => {
             >
               {isDownloading ? 'Downloading...' : 'Download Original'}
             </a>
+            {photo.edited_filename && (
+              <Button variant="secondary" size="sm" onClick={handleRevert} isLoading={isReverting}>
+                Revert to Original
+              </Button>
+            )}
           </div>
 
           {/* Delete Button */}

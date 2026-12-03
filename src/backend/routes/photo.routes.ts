@@ -50,10 +50,13 @@ export function createPhotoRoutes(
         'image/x-sony-arw',
       ];
 
-      if (!allowed.includes(file.mimetype)) {
-        cb(new Error(`File type not allowed: ${file.mimetype}`));
-      } else {
+      if (allowed.includes(file.mimetype)) {
         cb(null, true);
+      } else if (/^\.hei[cf]$/i.test(path.extname(file.originalname)) && (!file.mimetype || file.mimetype === 'application/octet-stream')) {
+        // Some browsers send HEIC without a type; the controller verifies the content.
+        cb(null, true);
+      } else {
+        cb(new Error(`File type not allowed: ${file.mimetype}`));
       }
     },
   });
@@ -113,6 +116,11 @@ export function createPhotoRoutes(
       await new Promise<void>((resolve, reject) => upload.single('file')(req, res, (error) => error ? reject(error) : resolve()));
       await photoController.replacePhoto(req, res);
     })
+  );
+
+  // Discard the edited version and show the preserved original again
+  router.post('/:id/revert', authMiddleware, (req, res, next) =>
+    accountOperations.run(req, res, next, () => photoController.revert(req, res))
   );
 
   // Export photo in different format

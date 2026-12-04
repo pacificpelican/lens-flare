@@ -9,6 +9,12 @@ import { RegisterRequest, LoginRequest, AuthResponse, UserProfile } from '@share
 import { getConfig } from '../config.js';
 import { getPhotoStoredFilenames } from '../../shared/photo-files.js';
 
+// Secure cookies are only sent over HTTPS (or localhost); COOKIE_SECURE=false allows plain-HTTP LAN installs.
+function useSecureCookies(): boolean {
+  if (process.env.COOKIE_SECURE) return process.env.COOKIE_SECURE === 'true';
+  return process.env.NODE_ENV === 'production';
+}
+
 export class AuthController {
   private passwordResetService: PasswordResetService;
 
@@ -115,7 +121,7 @@ export class AuthController {
 
       res.cookie('refresh_token', refresh_token, {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
+        secure: useSecureCookies(),
         sameSite: 'strict',
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });
@@ -176,7 +182,7 @@ export class AuthController {
 
       res.cookie('refresh_token', refresh_token, {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
+        secure: useSecureCookies(),
         sameSite: 'strict',
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });

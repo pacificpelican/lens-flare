@@ -163,9 +163,16 @@ export class ApiClient {
   }
 }
 
+// "/" (used by the Docker build) means the API is served from the same origin as the app.
+export const API_BASE_URL = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || 'http://localhost:3000').replace(/\/+$/, '');
+
+export function getPhotoFileUrl(filename: string): string {
+  return `${API_BASE_URL}/api/photos/files/${encodeURIComponent(filename)}`;
+}
+
 // Create and export singleton instance
 const apiClient = new ApiClient({
-  baseURL: import.meta.env.VITE_API_BASE_URL as string || 'http://localhost:3000',
+  baseURL: API_BASE_URL,
   onUnauthorized: () => {
     // Redirect to login or emit event
     window.location.href = '/login';

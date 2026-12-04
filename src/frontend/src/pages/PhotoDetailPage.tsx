@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { PhotoDetail, Tag } from '@shared/types';
 import { getPhotoViewFilename } from '@shared/photo-files';
-import apiClient from '../services/api';
+import apiClient, { getPhotoFileUrl } from '../services/api';
 import { Button } from '../components/Button.js';
 import { ImageEditor } from '../components/ImageEditor.js';
 import { ExportDialog, ExportOptions } from '../components/ExportDialog.js';
@@ -248,8 +248,8 @@ export const PhotoDetailPage: React.FC = () => {
     );
   }
 
-  const photoUrl = `http://localhost:3000/api/photos/files/${getPhotoViewFilename(photo)}`;
-  const originalUrl = `http://localhost:3000/api/photos/files/${photo.filename}`;
+  const photoUrl = getPhotoFileUrl(getPhotoViewFilename(photo));
+  const originalUrl = getPhotoFileUrl(photo.filename);
   const originalDownloadName = photo.original_filename || photo.filename;
 
   return (

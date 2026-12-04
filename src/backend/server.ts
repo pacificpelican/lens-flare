@@ -16,6 +16,7 @@ import { createPhotoRoutes } from './routes/photo.routes.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { AccountOperations } from './middleware/account-operations.js';
 import { mkdir } from 'fs/promises';
+import { existsSync } from 'fs';
 import path from 'path';
 
 async function bootstrap() {
@@ -106,6 +107,16 @@ async function bootstrap() {
       },
     });
   });
+
+  // In production the backend also serves the built frontend (single origin, e.g. in Docker)
+  const frontendDir = path.join(process.cwd(), 'src', 'frontend', 'dist');
+  if (config.nodeEnv === 'production' && existsSync(path.join(frontendDir, 'index.html'))) {
+    app.use(express.static(frontendDir));
+    app.get(/^\/(?!api\/|uploads\/).*/, (req, res) => {
+      res.sendFile(path.join(frontendDir, 'index.html'));
+    });
+    console.log(`🖼️  Serving frontend from ${frontendDir}`);
+  }
 
   // Error handling middleware
   app.use((err: any, req: any, res: any, next: any) => {

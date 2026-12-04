@@ -305,6 +305,7 @@ See `.env.example` for all options. Key variables:
 | `HOST` | Server bind address | `0.0.0.0` |
 | `CORS_ORIGIN` | Comma-separated allowed frontend origins | `http://localhost:5173,http://localhost:5174` |
 | `APP_URL` | Public app URL used in password reset links | `http://localhost:5173` |
+| `COOKIE_SECURE` | Override secure refresh-cookie setting (`true` for HTTPS, `false` for plain HTTP) | defaults to `true` in production |
 | `JWT_SECRET`, `REFRESH_TOKEN_SECRET` | Token signing secrets (**required**) | — |
 | `DATABASE_TYPE` | `sqlite` or `mysql` | `sqlite` |
 | `SQLITE_PATH` | SQLite file path | `lens-flare.db` |
@@ -447,8 +448,7 @@ OPENAI_MODEL=gpt-4-vision
 - [ ] Advanced AI features (auto-tagging, smart organization)
 - [ ] Offline sync support
 - [ ] Mobile app (Electron/React Native)
-- [ ] Docker image
-- [ ] Configurable API/file base URL for non-localhost deployments
+- [x] Docker image and Compose deployment
 
 ## Development Notes
 
@@ -492,16 +492,47 @@ Frontend changes are checked with `npm run build:frontend`. Frontend unit tests 
 
 ## Deployment
 
+### Docker Compose (recommended)
+
+Docker serves the built frontend and API on the same origin. Photo uploads and the SQLite database are kept in named volumes, not in the container image. The multi-stage image is about 120 MB in the verified local build; it contains the production dependencies and built app, not user photos.
+
+1. Install Docker Desktop (Windows/macOS) or Docker Engine + Compose (Linux).
+2. Create `.env` from `.env.example`, then set two different strong values for `JWT_SECRET` and `REFRESH_TOKEN_SECRET`. `openssl rand -hex 32` generates a secret.
+3. Start the app:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. Open [http://localhost:3000](http://localhost:3000). Check status with `docker compose ps` and logs with `docker compose logs -f`.
+
+The Compose file maps the app to port 3000 by default. Optional overrides can be set in `.env` or the shell:
+
+| Variable | Purpose | Default |
+|----------|---------|---------|
+| `DOCKER_PORT` | Host port | `3000` |
+| `DOCKER_APP_URL` | Public URL used in reset emails; set this to your HTTPS URL when behind a reverse proxy | `http://localhost:3000` |
+| `DOCKER_OLLAMA_ENDPOINT` | Ollama URL reachable from the container | `http://host.docker.internal:11434` |
+| `DOCKER_COOKIE_SECURE` | Refresh-cookie secure flag; keep `true` for HTTPS, set `false` only for plain-HTTP LAN access | `true` |
+
+For an Ollama server on another host, set `DOCKER_OLLAMA_ENDPOINT` to its address. In Docker Desktop, `host.docker.internal` refers to the host machine. Image generation remains macOS-only as noted in the AI configuration.
+
+The `lens-flare-data` and `lens-flare-uploads` volumes survive container recreation and image upgrades. Back them up regularly; deleting the volumes permanently deletes the database and uploaded photos. The container runs as an unprivileged user. For production on the public internet, put it behind HTTPS and keep `DOCKER_COOKIE_SECURE=true`.
+
+To stop the app without deleting data:
+
+```bash
+docker compose down
+```
+
+### Manual deployment
+
 ```bash
 npm run build                  # → dist/backend/ and src/frontend/dist/
 NODE_ENV=production node dist/backend/server.js
 ```
 
-- The backend serves only the API and uploaded files. Host `src/frontend/dist/` on a static web server, forward `/api` to the backend, and set `CORS_ORIGIN` and `APP_URL` to the public frontend URL.
-- Use MySQL/MariaDB (`DATABASE_TYPE=mysql`) for multi-user deployments, and back up the `uploads/` directory as well as the database.
-- Run a single backend process (see [Deleting an Account](#deleting-an-account)).
-- Known limitation: the gallery and photo pages currently load images from `http://localhost:3000/api/photos/files/…`, so these URLs must be changed for a deployment on another host.
-- There is no Dockerfile or Electron package in the repository yet. Both are on the roadmap below.
+The backend serves the built frontend, API, and uploaded files on the same origin. Persist and back up both the SQLite database and `uploads/`. Use MySQL/MariaDB for multi-user deployments and run a single backend process (see [Deleting an Account](#deleting-an-account)).
 
 ## Documentation
 
@@ -511,6 +542,7 @@ Design notes and the history of each build phase are in [`docs/`](docs/):
 - [Architecture Decisions](docs/ARCHITECTURE_DECISIONS.md): ADRs covering the database abstraction, auth, and tech stack
 - [Frontend Plan](docs/FRONTEND_PLAN.md): original frontend roadmap
 - [Session Summary](docs/SESSION_SUMMARY.md): initial architecture discussion and project setup
+- [Prompt](docs/prompt.md): original project prompt, retained as written
 
 **Phase history**
 
@@ -533,4 +565,4 @@ The phase documents are historical snapshots: later work (e.g. HEIC support, pre
 
 ## License
 
-ISC — see [LICENSE.md](LICENSE.md). Note that the `heic-decode`/`libheif-js` dependency is LGPL-3.0.
+ISC — see [LICENSE.md](LICENSE.md). The application remains under ISC; the HEIC decoder's transitive dependency `libheif-js` is separately licensed under LGPL-3.0 (its license is included with the dependency). When distributing the app or Docker image, preserve that license and notices and review LGPL-3.0's requirements for providing the library's corresponding source and allowing replacement/modification of the library. The LGPL does not by itself relicense the application's own code, but this summary is not legal advice; get legal review before commercial redistribution.

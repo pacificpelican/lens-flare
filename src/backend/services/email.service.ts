@@ -3,12 +3,17 @@ import nodemailer from 'nodemailer';
 export class EmailService {
   private transporter: nodemailer.Transporter | null;
   private isDryRun: boolean;
+  private isDisabled: boolean;
 
   constructor() {
     const emailProvider = process.env.EMAIL_PROVIDER || 'mailgun';
+    this.isDisabled = emailProvider === 'none' || emailProvider === '';
     this.isDryRun = process.env.NODE_ENV === 'development' && !this.hasCredentials(emailProvider);
     
-    if (this.isDryRun) {
+    if (this.isDisabled) {
+      console.log('Email service disabled');
+      this.transporter = null;
+    } else if (this.isDryRun) {
       console.log('⚠️ Email service in dry-run mode (no credentials configured)');
       this.transporter = null;
     } else {
@@ -61,6 +66,10 @@ export class EmailService {
     resetToken: string,
     username: string
   ): Promise<void> {
+    if (this.isDisabled) {
+      throw new Error('Email delivery is disabled');
+    }
+
     const resetUrl = `${process.env.APP_URL}/reset-password?token=${resetToken}`;
     const fromEmail = process.env.EMAIL_FROM || 'noreply@lens-flare.local';
 

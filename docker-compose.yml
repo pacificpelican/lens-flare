@@ -1,0 +1,30 @@
+# Usage: create .env from .env.example (JWT secrets are required), then
+#   docker compose up -d --build
+# and open http://localhost:3000
+services:
+  lens-flare:
+    build: .
+    image: lens-flare
+    restart: unless-stopped
+    ports:
+      - "${DOCKER_PORT:-3000}:3000"
+    env_file: .env
+    # These override .env values that only make sense outside the container.
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      SQLITE_PATH: /app/data/lens-flare.db
+      APP_URL: ${DOCKER_APP_URL:-http://localhost:3000}
+      OLLAMA_ENDPOINT: ${DOCKER_OLLAMA_ENDPOINT:-http://host.docker.internal:11434}
+      # Set to false only when serving over plain HTTP on something other than localhost.
+      COOKIE_SECURE: ${DOCKER_COOKIE_SECURE:-true}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - lens-flare-uploads:/app/uploads
+      - lens-flare-data:/app/data
+
+volumes:
+  lens-flare-uploads:
+  lens-flare-data:

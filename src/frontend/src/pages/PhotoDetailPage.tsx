@@ -127,7 +127,7 @@ export const PhotoDetailPage: React.FC = () => {
     try {
       setIsSaving(true);
       const formData = new FormData();
-      formData.append('file', editedImageBlob, 'edited.jpg');
+      formData.append('file', editedImageBlob, editedImageBlob.type === 'image/png' ? 'edited.png' : 'edited.jpg');
 
       await apiClient.post(`/api/photos/${photoId}/replace`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -249,6 +249,8 @@ export const PhotoDetailPage: React.FC = () => {
   }
 
   const photoUrl = getPhotoFileUrl(getPhotoViewFilename(photo));
+  // Lossless originals (graphics, screenshots) keep lossless edits; camera photos use JPEG so EXIF is kept
+  const editOutputType = photo.mime_type === 'image/png' || photo.mime_type === 'image/gif' ? 'image/png' : 'image/jpeg';
   const originalUrl = getPhotoFileUrl(photo.filename);
   const originalDownloadName = photo.original_filename || photo.filename;
 
@@ -473,6 +475,7 @@ export const PhotoDetailPage: React.FC = () => {
       {showEditor && (
         <ImageEditor
           imageUrl={photoUrl}
+          outputType={editOutputType}
           onClose={() => setShowEditor(false)}
           onSave={handleEditorSave}
         />

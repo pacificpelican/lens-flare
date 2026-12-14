@@ -4,8 +4,10 @@ import './ImageEditor.css';
 
 interface ImageEditorProps {
   imageUrl: string;
+  /** Format of the saved edit; PNG keeps graphics and transparency-free screenshots lossless. */
+  outputType?: 'image/jpeg' | 'image/png';
   onClose: () => void;
-  onSave: (editedImageBlob: Blob) => void;
+  onSave: (editedImageBlob: Blob) => void | Promise<void>;
 }
 
 type FilterType = 'none' | 'grayscale' | 'sepia' | 'blur' | 'sharpen';
@@ -35,6 +37,17 @@ interface CropSelectRect {
 }
 
 const CROP_CANVAS_WIDTH = 600;
+const PREVIEW_MAX_WIDTH = 600;
+const BLUR_RADIUS = 2;
+// Browser canvas limits; 64 MP covers current high-resolution cameras.
+const MAX_SAVE_SIDE = 16384;
+const MAX_SAVE_PIXELS = 64_000_000;
+
+/** Full resolution of the (cropped) photo, reduced only if the browser could not hold it in a canvas. */
+export function getSaveWidth(width: number, height: number): number {
+  const factor = Math.min(1, MAX_SAVE_SIDE / width, MAX_SAVE_SIDE / height, Math.sqrt(MAX_SAVE_PIXELS / (width * height)));
+  return Math.floor(width * factor);
+}
 
 const FLARE_STYLES: Array<{ style: LensFlareStyle; label: string }> = [
   { style: 'none', label: 'None' },
@@ -43,13 +56,14 @@ const FLARE_STYLES: Array<{ style: LensFlareStyle; label: string }> = [
   { style: 'starburst', label: 'Starburst' },
 ];
 
-export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onSave }) => {
+export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, outputType = 'image/jpeg', onClose, onSave }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cropCanvasRef = useRef<HTMLCanvasElement>(null);
   const cropAnchorRef = useRef<{ x: number; y: number } | null>(null);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Current edit state
   const [currentState, setCurrentState] = useState<EditState>({
@@ -234,15 +248,19 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onS
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
     // Size the canvas from the cropped region so the aspect ratio is preserved
     const region = getSourceRegion(img, state);
-    const displayWidth = Math.min(region.width * state.scale, 600);
-    const displayHeight = (displayWidth / region.width) * region.height;
-    canvas.width = displayWidth;
-    canvas.height = displayHeight;
+    renderEdit(canvas, img, state, Math.min(region.width * state.scale, PREVIEW_MAX_WIDTH));
+  };
+
+  /** Renders the edits into `canvas` at `outputWidth`; the preview and the saved file share this. */
+  const renderEdit = (canvas: HTMLCanvasElement, img: HTMLImageElement, state: EditState, outputWidth: number) => {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas is not available');
+
+    const region = getSourceRegion(img, state);
+    canvas.width = Math.max(1, Math.round(outputWidth));
+    canvas.height = Math.max(1, Math.round((outputWidth / region.width) * region.height));
 
     // Clear canvas
     ctx.fillStyle = '#f3f4f6';
@@ -338,7 +356,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onS
         data[i + 2] = Math.min(255, r * 0.272 + g * 0.534 + b * 0.131);
       }
     } else if (state.filter === 'blur') {
-      const blurred = applyBoxBlur(imageData, canvas.width, canvas.height, 3);
+      // Scale the radius so the saved full-size blur looks like the preview
+      const radius = Math.max(1, Math.round((BLUR_RADIUS * canvas.width) / Math.min(region.width, PREVIEW_MAX_WIDTH)));
+      // Three box passes closely approximate a smooth Gaussian blur
+      let blurred = imageData;
+      for (let pass = 0; pass < 3; pass++) blurred = applyBoxBlur(blurred, canvas.width, canvas.height, radius);
       ctx.putImageData(blurred, 0, 0);
       ctx.restore();
       return;
@@ -362,34 +384,32 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onS
     const data = imageData.data;
     const output = new ImageData(width, height);
     const outData = output.data;
+    const horizontal = new Uint8ClampedArray(data.length);
+    const size = radius * 2 + 1;
+    const clamp = (value: number, max: number) => (value < 0 ? 0 : value > max ? max : value);
 
+    // A box blur is separable: blur rows, then columns, using running sums so the
+    // cost does not grow with the radius (needed for full-resolution saves).
     for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        let r = 0,
-          g = 0,
-          b = 0,
-          a = 0,
-          count = 0;
-
-        for (let dy = -radius; dy <= radius; dy++) {
-          for (let dx = -radius; dx <= radius; dx++) {
-            const px = Math.min(width - 1, Math.max(0, x + dx));
-            const py = Math.min(height - 1, Math.max(0, y + dy));
-            const idx = (py * width + px) * 4;
-
-            r += data[idx];
-            g += data[idx + 1];
-            b += data[idx + 2];
-            a += data[idx + 3];
-            count++;
-          }
+      const row = y * width;
+      for (let c = 0; c < 4; c++) {
+        let sum = 0;
+        for (let dx = -radius; dx <= radius; dx++) sum += data[(row + clamp(dx, width - 1)) * 4 + c];
+        for (let x = 0; x < width; x++) {
+          horizontal[(row + x) * 4 + c] = sum / size;
+          sum += data[(row + clamp(x + radius + 1, width - 1)) * 4 + c] - data[(row + clamp(x - radius, width - 1)) * 4 + c];
         }
+      }
+    }
 
-        const idx = (y * width + x) * 4;
-        outData[idx] = r / count;
-        outData[idx + 1] = g / count;
-        outData[idx + 2] = b / count;
-        outData[idx + 3] = a / count;
+    for (let x = 0; x < width; x++) {
+      for (let c = 0; c < 4; c++) {
+        let sum = 0;
+        for (let dy = -radius; dy <= radius; dy++) sum += horizontal[(clamp(dy, height - 1) * width + x) * 4 + c];
+        for (let y = 0; y < height; y++) {
+          outData[(y * width + x) * 4 + c] = sum / size;
+          sum += horizontal[(clamp(y + radius + 1, height - 1) * width + x) * 4 + c] - horizontal[(clamp(y - radius, height - 1) * width + x) * 4 + c];
+        }
       }
     }
 
@@ -609,17 +629,27 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onS
   };
 
   const handleSave = async () => {
+    if (!image) return;
     setIsSaving(true);
+    setSaveError(null);
+    const canvas = document.createElement('canvas');
     try {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-
-      canvas.toBlob((blob) => {
-        if (blob) {
-          onSave(blob);
-        }
-      }, 'image/jpeg', 0.95);
+      // Let "Saving..." render before the full-size processing blocks the page
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const region = getSourceRegion(image, currentState);
+      renderEdit(canvas, image, currentState, getSaveWidth(region.width, region.height));
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, outputType, outputType === 'image/jpeg' ? 0.95 : undefined)
+      );
+      if (!blob) throw new Error('Could not encode the edited image');
+      await onSave(blob);
+    } catch (error) {
+      console.error('Failed to render edited photo:', error);
+      setSaveError('Could not save the full-size photo. Try again, or crop it smaller.');
     } finally {
+      // Release the full-size canvas memory right away
+      canvas.width = 0;
+      canvas.height = 0;
       setIsSaving(false);
     }
   };
@@ -926,6 +956,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onS
             Reset
           </button>
           <div className="footer-spacer" />
+          {saveError && <p className="editor-save-error" role="alert">{saveError}</p>}
           <button className="btn btn-secondary" onClick={onClose}>
             Cancel
           </button>

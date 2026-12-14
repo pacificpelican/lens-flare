@@ -407,6 +407,12 @@
   color: #6b7280;
 }
 
+.editor-save-error {
+  margin: 0;
+  font-size: 13px;
+  color: #b42318;
+}
+
 .crop-section {
   background: #fef3c7;
   border: 2px solid #f59e0b;

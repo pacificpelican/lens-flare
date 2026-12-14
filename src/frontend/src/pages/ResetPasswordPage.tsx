@@ -4,6 +4,20 @@ import apiClient from '../services/api';
 import { Button } from '../components/Button';
 import './ResetPasswordPage.css';
 
+interface ResetTokenResponse {
+  valid: boolean;
+  message?: string;
+}
+
+interface ResetPasswordResponse {
+  success: boolean;
+  message?: string;
+}
+
+// Service results use `message`; request validation errors use `error`.
+const getServerMessage = (err: any): string | undefined =>
+  err?.response?.data?.message || err?.response?.data?.error;
+
 export const ResetPasswordPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -31,14 +45,14 @@ export const ResetPasswordPage: React.FC = () => {
     }
 
     try {
-      const response = await apiClient.post('/api/auth/validate-reset-token', { token });
+      const response = await apiClient.post<ResetTokenResponse>('/api/auth/validate-reset-token', { token });
       if (response.valid) {
         setIsValid(true);
       } else {
         setError(response.message || 'Invalid or expired reset token');
       }
-    } catch (err) {
-      setError('Failed to validate reset token');
+    } catch (err: any) {
+      setError(getServerMessage(err) || 'Failed to validate reset token');
       console.error(err);
     } finally {
       setIsValidating(false);
@@ -68,7 +82,7 @@ export const ResetPasswordPage: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const response = await apiClient.post('/api/auth/reset-password', {
+      const response = await apiClient.post<ResetPasswordResponse>('/api/auth/reset-password', {
         token,
         newPassword,
       });
@@ -81,8 +95,9 @@ export const ResetPasswordPage: React.FC = () => {
       } else {
         setError(response.message || 'Failed to reset password');
       }
-    } catch (err) {
-      setError('Failed to reset password');
+    } catch (err: any) {
+      // Expired or used tokens come back as 400 with an explanatory message
+      setError(getServerMessage(err) || 'Failed to reset password');
       console.error(err);
     } finally {
       setIsLoading(false);

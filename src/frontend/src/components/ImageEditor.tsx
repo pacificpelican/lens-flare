@@ -17,6 +17,8 @@ interface EditState {
   contrast: number;
   rotation: number;
   filter: FilterType;
+  /** Blur radius in preview pixels. */
+  blurAmount: number;
   saturation: number;
   hue: number;
   scale: number;
@@ -38,10 +40,19 @@ interface CropSelectRect {
 
 const CROP_CANVAS_WIDTH = 600;
 const PREVIEW_MAX_WIDTH = 600;
-const BLUR_RADIUS = 2;
+// Effect radii are in preview pixels and scaled up for full-size saves
+const DEFAULT_BLUR_AMOUNT = 3;
+const MAX_BLUR_AMOUNT = 25;
+const SHARPEN_RADIUS = 1;
+const SHARPEN_AMOUNT = 0.8;
 // Browser canvas limits; 64 MP covers current high-resolution cameras.
 const MAX_SAVE_SIDE = 16384;
 const MAX_SAVE_PIXELS = 64_000_000;
+
+/** Whether a rotation in degrees (any sign) turns the photo on its side. */
+export function isQuarterTurn(rotation: number): boolean {
+  return Math.abs(rotation) % 180 === 90;
+}
 
 /** Full resolution of the (cropped) photo, reduced only if the browser could not hold it in a canvas. */
 export function getSaveWidth(width: number, height: number): number {
@@ -71,6 +82,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, outputType =
     contrast: 100,
     rotation: 0,
     filter: 'none',
+    blurAmount: DEFAULT_BLUR_AMOUNT,
     saturation: 100,
     hue: 0,
     scale: 1,
@@ -244,23 +256,38 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, outputType =
   const getSourceRegion = (img: HTMLImageElement, state: EditState): CropSelectRect =>
     state.cropRect ?? { x: 0, y: 0, width: img.width, height: img.height };
 
+  /** Size of the finished photo: the crop region, with sides swapped when turned 90°. */
+  const getOutputSize = (img: HTMLImageElement, state: EditState) => {
+    const region = getSourceRegion(img, state);
+    return isQuarterTurn(state.rotation)
+      ? { width: region.height, height: region.width }
+      : { width: region.width, height: region.height };
+  };
+
   const drawImage = (img: HTMLImageElement, state: EditState) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    // Size the canvas from the cropped region so the aspect ratio is preserved
-    const region = getSourceRegion(img, state);
-    renderEdit(canvas, img, state, Math.min(region.width * state.scale, PREVIEW_MAX_WIDTH));
+    // Size the canvas from the cropped, rotated region so the aspect ratio is preserved
+    const { width } = getOutputSize(img, state);
+    renderEdit(canvas, img, state, Math.min(width * state.scale, PREVIEW_MAX_WIDTH));
   };
 
   /** Renders the edits into `canvas` at `outputWidth`; the preview and the saved file share this. */
   const renderEdit = (canvas: HTMLCanvasElement, img: HTMLImageElement, state: EditState, outputWidth: number) => {
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('Canvas is not available');
 
     const region = getSourceRegion(img, state);
+    const output = getOutputSize(img, state);
+    const quarterTurn = isQuarterTurn(state.rotation);
     canvas.width = Math.max(1, Math.round(outputWidth));
-    canvas.height = Math.max(1, Math.round((outputWidth / region.width) * region.height));
+    canvas.height = Math.max(1, Math.round((outputWidth / output.width) * output.height));
+    // Before rotation the image's sides are swapped relative to the canvas on quarter turns
+    const drawWidth = quarterTurn ? canvas.height : canvas.width;
+    const drawHeight = quarterTurn ? canvas.width : canvas.height;
+    // Effects are sized for the preview, then scaled so the saved file looks the same
+    const effectScale = canvas.width / Math.min(output.width, PREVIEW_MAX_WIDTH);
 
     // Clear canvas
     ctx.fillStyle = '#f3f4f6';
@@ -270,26 +297,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, outputType =
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate((state.rotation * Math.PI) / 180);
-    ctx.translate(-canvas.width / 2, -canvas.height / 2);
+    ctx.drawImage(img, region.x, region.y, region.width, region.height, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+    ctx.restore();
 
-    // Draw image
-    if (state.cropRect) {
-      ctx.drawImage(
-        img,
-        state.cropRect.x,
-        state.cropRect.y,
-        state.cropRect.width,
-        state.cropRect.height,
-        0,
-        0,
-        canvas.width,
-        canvas.height
-      );
-    } else {
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    }
-
-    // Drawn before the adjustments so they affect the flare like light captured by the lens
+    // Drawn in canvas space so it lands where the user clicked, and before the
+    // adjustments so they affect the flare like light captured by the lens
     drawLensFlare(ctx, canvas.width, canvas.height, state.flare);
 
     // Get image data for pixel manipulation
@@ -356,23 +368,35 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, outputType =
         data[i + 2] = Math.min(255, r * 0.272 + g * 0.534 + b * 0.131);
       }
     } else if (state.filter === 'blur') {
-      // Scale the radius so the saved full-size blur looks like the preview
-      const radius = Math.max(1, Math.round((BLUR_RADIUS * canvas.width) / Math.min(region.width, PREVIEW_MAX_WIDTH)));
-      // Three box passes closely approximate a smooth Gaussian blur
-      let blurred = imageData;
-      for (let pass = 0; pass < 3; pass++) blurred = applyBoxBlur(blurred, canvas.width, canvas.height, radius);
-      ctx.putImageData(blurred, 0, 0);
-      ctx.restore();
+      const radius = Math.max(1, Math.round(state.blurAmount * effectScale));
+      ctx.putImageData(applyGaussianBlur(imageData, canvas.width, canvas.height, radius), 0, 0);
       return;
     } else if (state.filter === 'sharpen') {
-      const sharpened = applySharpen(imageData, canvas.width, canvas.height);
-      ctx.putImageData(sharpened, 0, 0);
-      ctx.restore();
+      const radius = Math.max(1, Math.round(SHARPEN_RADIUS * effectScale));
+      ctx.putImageData(applyUnsharpMask(imageData, canvas.width, canvas.height, radius), 0, 0);
       return;
     }
 
     ctx.putImageData(imageData, 0, 0);
-    ctx.restore();
+  };
+
+  // Three box passes closely approximate a smooth Gaussian blur
+  const applyGaussianBlur = (imageData: ImageData, width: number, height: number, radius: number): ImageData => {
+    let blurred = imageData;
+    for (let pass = 0; pass < 3; pass++) blurred = applyBoxBlur(blurred, width, height, radius);
+    return blurred;
+  };
+
+  /** Sharpens by boosting the difference from a blurred copy; edges are handled by the blur's clamping. */
+  const applyUnsharpMask = (imageData: ImageData, width: number, height: number, radius: number): ImageData => {
+    const data = imageData.data;
+    const blurred = applyGaussianBlur(imageData, width, height, radius).data;
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = data[i] + SHARPEN_AMOUNT * (data[i] - blurred[i]);
+      data[i + 1] = data[i + 1] + SHARPEN_AMOUNT * (data[i + 1] - blurred[i + 1]);
+      data[i + 2] = data[i + 2] + SHARPEN_AMOUNT * (data[i + 2] - blurred[i + 2]);
+    }
+    return imageData;
   };
 
   const applyBoxBlur = (
@@ -410,41 +434,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, outputType =
           outData[(y * width + x) * 4 + c] = sum / size;
           sum += horizontal[(clamp(y + radius + 1, height - 1) * width + x) * 4 + c] - horizontal[(clamp(y - radius, height - 1) * width + x) * 4 + c];
         }
-      }
-    }
-
-    return output;
-  };
-
-  const applySharpen = (imageData: ImageData, width: number, height: number): ImageData => {
-    const data = imageData.data;
-    const output = new ImageData(width, height);
-    const outData = output.data;
-
-    const kernel = [-1, -1, -1, -1, 9, -1, -1, -1, -1];
-
-    for (let y = 1; y < height - 1; y++) {
-      for (let x = 1; x < width - 1; x++) {
-        let r = 0,
-          g = 0,
-          b = 0;
-        let k = 0;
-
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const idx = ((y + dy) * width + (x + dx)) * 4;
-            r += data[idx] * kernel[k];
-            g += data[idx + 1] * kernel[k];
-            b += data[idx + 2] * kernel[k];
-            k++;
-          }
-        }
-
-        const idx = (y * width + x) * 4;
-        outData[idx] = Math.min(255, Math.max(0, r / 9));
-        outData[idx + 1] = Math.min(255, Math.max(0, g / 9));
-        outData[idx + 2] = Math.min(255, Math.max(0, b / 9));
-        outData[idx + 3] = data[idx + 3];
       }
     }
 
@@ -614,6 +603,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, outputType =
       contrast: 100,
       rotation: 0,
       filter: 'none',
+      blurAmount: DEFAULT_BLUR_AMOUNT,
       saturation: 100,
       hue: 0,
       scale: 1,
@@ -636,8 +626,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, outputType =
     try {
       // Let "Saving..." render before the full-size processing blocks the page
       await new Promise((resolve) => setTimeout(resolve, 0));
-      const region = getSourceRegion(image, currentState);
-      renderEdit(canvas, image, currentState, getSaveWidth(region.width, region.height));
+      const output = getOutputSize(image, currentState);
+      renderEdit(canvas, image, currentState, getSaveWidth(output.width, output.height));
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob(resolve, outputType, outputType === 'image/jpeg' ? 0.95 : undefined)
       );
@@ -913,6 +903,21 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, outputType =
                       Sharp
                     </button>
                   </div>
+                  {currentState.filter === 'blur' && (
+                    <div className="slider-group">
+                      <label htmlFor="blur-amount">Blur strength</label>
+                      <input
+                        id="blur-amount"
+                        type="range"
+                        min="1"
+                        max={MAX_BLUR_AMOUNT}
+                        value={currentState.blurAmount}
+                        onChange={(e) => updateState({ blurAmount: Number(e.target.value) })}
+                        className="slider"
+                      />
+                      <span className="slider-value">{currentState.blurAmount}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="toolbar-section">

@@ -17,13 +17,15 @@ export const ForgotPasswordPage: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const response = await apiClient.post('/api/auth/forgot-password', { email });
+      const response = await apiClient.post<{ success: boolean; message?: string }>('/api/auth/forgot-password', { email });
       if (response.success) {
         setSubmitted(true);
         setEmail('');
+      } else {
+        setError(response.message || 'Failed to process password reset request');
       }
-    } catch (err) {
-      setError('Failed to process password reset request');
+    } catch (err: any) {
+      setError(err?.response?.data?.error || 'Failed to process password reset request');
       console.error(err);
     } finally {
       setIsLoading(false);

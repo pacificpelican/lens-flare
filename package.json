@@ -12,7 +12,7 @@
     "build:backend": "tsc --project tsconfig.backend.json",
     "build:frontend": "cd src/frontend && vite build",
     "test": "npm run build:backend && node --test tests/*.test.mjs",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc --noEmit && tsc -p src/frontend/tsconfig.json --noEmit",
     "lint": "eslint src --ext .ts,.tsx"
   },
   "keywords": [

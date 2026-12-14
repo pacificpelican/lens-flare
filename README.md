@@ -30,7 +30,7 @@ A desktop-first web app for archiving, organizing, and editing digital photos wi
 - **EXIF metadata**: camera, lens, exposure, ISO, focal length, GPS, and dates are read automatically and shown in the photo info panel.
 - **AI descriptions**: an optional vision model (local Ollama, OpenAI, or Anthropic) writes descriptions in the background. Uploaded and camera photos appear in the gallery without waiting for a description.
 - **Organize & find**: titles, descriptions, and tags, plus text search and filters for tag, date range, camera model, and ISO.
-- **Edit**: in-browser editor with crop, rotate, brightness/contrast, saturation/hue, filters, and undo/redo.
+- **Edit**: in-browser editor with crop, rotate, brightness/contrast, saturation/hue, filters, lens flare effects (classic, anamorphic, and starburst, with a light source you place by clicking), and undo/redo.
 - **Export & print**: export to JPEG, PNG, WebP, AVIF, or TIFF with optional resize and watermark text, or download a PDF contact sheet of the photo plus its metadata.
 - **Accounts**: JWT login with refresh tokens, invite-code or open registration, email password reset, and full account deletion.
 - **Experimental image generation**: generate an image from a text prompt with an Ollama image model (macOS only).

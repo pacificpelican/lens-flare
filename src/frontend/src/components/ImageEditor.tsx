@@ -1,4 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
+import { DEFAULT_LENS_FLARE, LensFlareSettings, LensFlareStyle, drawLensFlare } from './lensFlare';
 import './ImageEditor.css';
 
 interface ImageEditorProps {
@@ -18,6 +19,7 @@ interface EditState {
   hue: number;
   scale: number;
   cropRect: { x: number; y: number; width: number; height: number } | null;
+  flare: LensFlareSettings;
 }
 
 interface HistoryEntry {
@@ -33,6 +35,13 @@ interface CropSelectRect {
 }
 
 const CROP_CANVAS_WIDTH = 600;
+
+const FLARE_STYLES: Array<{ style: LensFlareStyle; label: string }> = [
+  { style: 'none', label: 'None' },
+  { style: 'classic', label: 'Classic' },
+  { style: 'anamorphic', label: 'Anamorphic' },
+  { style: 'starburst', label: 'Starburst' },
+];
 
 export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onSave }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -52,6 +61,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onS
     hue: 0,
     scale: 1,
     cropRect: null,
+    flare: DEFAULT_LENS_FLARE,
   });
 
   // Undo/Redo history
@@ -260,6 +270,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onS
     } else {
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     }
+
+    // Drawn before the adjustments so they affect the flare like light captured by the lens
+    drawLensFlare(ctx, canvas.width, canvas.height, state.flare);
 
     // Get image data for pixel manipulation
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -585,6 +598,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onS
       hue: 0,
       scale: 1,
       cropRect: null,
+      flare: DEFAULT_LENS_FLARE,
     };
     setCurrentState(resetState);
     if (image) drawImage(image, resetState);
@@ -613,6 +627,20 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onS
   const handleZoom = (direction: 'in' | 'out') => {
     const newScale = direction === 'in' ? Math.min(2, currentState.scale + 0.2) : Math.max(0.5, currentState.scale - 0.2);
     updateState({ scale: newScale });
+  };
+
+  const updateFlare = (updates: Partial<LensFlareSettings>) => {
+    updateState({ flare: { ...currentState.flare, ...updates } });
+  };
+
+  const handlePlaceFlare = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (currentState.flare.style === 'none') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    updateFlare({
+      x: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
+      y: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)),
+    });
   };
 
   if (isLoading) {
@@ -668,7 +696,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onS
                 onMouseLeave={handleCropEnd}
               />
             ) : (
-              <canvas ref={canvasRef} className="editor-canvas" />
+              <canvas
+                ref={canvasRef}
+                className={`editor-canvas ${currentState.flare.style !== 'none' ? 'flare-mode' : ''}`}
+                onClick={handlePlaceFlare}
+                title={currentState.flare.style !== 'none' ? 'Click to move the light source' : undefined}
+              />
             )}
           </div>
 
@@ -850,6 +883,38 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ imageUrl, onClose, onS
                       Sharp
                     </button>
                   </div>
+                </div>
+
+                <div className="toolbar-section">
+                  <h4>Lens Flare</h4>
+                  <div className="filter-buttons">
+                    {FLARE_STYLES.map(({ style, label }) => (
+                      <button
+                        key={style}
+                        className={`filter-button ${currentState.flare.style === style ? 'active' : ''}`}
+                        onClick={() => updateFlare({ style })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {currentState.flare.style !== 'none' && (
+                    <>
+                      <div className="slider-group">
+                        <label>Intensity</label>
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={currentState.flare.intensity}
+                          onChange={(e) => updateFlare({ intensity: Number(e.target.value) })}
+                          className="slider"
+                        />
+                        <span className="slider-value">{currentState.flare.intensity}%</span>
+                      </div>
+                      <p className="flare-hint">Click the photo to place the light source.</p>
+                    </>
+                  )}
                 </div>
               </>
             )}

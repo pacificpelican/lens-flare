@@ -397,6 +397,16 @@
   cursor: crosshair;
 }
 
+.flare-mode {
+  cursor: crosshair;
+}
+
+.flare-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #6b7280;
+}
+
 .crop-section {
   background: #fef3c7;
   border: 2px solid #f59e0b;

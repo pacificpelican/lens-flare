@@ -131,7 +131,7 @@ export const LandingPage: React.FC = () => {
               </svg>
             </div>
             <h3>Image Editing</h3>
-            <p>Crop, rotate, adjust colors, and apply filters to your photos with an intuitive editor.</p>
+            <p>Crop, rotate, adjust colors, apply filters, and add lens flare effects to your photos with an intuitive editor.</p>
           </div>
 
           <div className="landing-feature-card">

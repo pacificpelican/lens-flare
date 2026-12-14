@@ -12,7 +12,7 @@ import { createPhotoPdf } from '../services/photo-pdf.service.js';
 import { addWatermark } from '../services/watermark.service.js';
 import { MAX_WATERMARK_LENGTH, MAX_EXPORT_DIMENSION } from '../../shared/export-options.js';
 import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/image-generation.js';
-import { getPhotoContentFilename, getPhotoStoredFilenames } from '../../shared/photo-files.js';
+import { getPhotoContentFilename, getPhotoStoredFilenames, getPhotoViewFilename } from '../../shared/photo-files.js';
 import { isHeif } from '../services/heif.service.js';
 import {
   copyExifToEditedJpeg,
@@ -153,17 +153,6 @@ export class PhotoController {
             console.warn('EXIF extraction warning:', error instanceof Error ? error.message : 'unknown error');
           }
 
-          // Generate AI description from a browser-viewable file (providers cannot read HEIC)
-          let aiDescription: string | undefined;
-          try {
-            const viewFilename = displayFilename || filename;
-            const imageBuffer = await fs.readFile(path.join(this.uploadDir, viewFilename));
-            aiDescription = (await this.aiDescriptionService.generateDescription(imageBuffer, viewFilename)) || undefined;
-          } catch (error) {
-            // AI description generation failed - continue without it
-            console.warn('AI description warning:', error instanceof Error ? error.message : 'unknown error');
-          }
-
           const photo = await this.photoService.createPhoto({
             userId: req.user.user_id,
             filename,
@@ -173,7 +162,6 @@ export class PhotoController {
             mimeType,
             fileSize,
             exifData,
-            aiDescription,
           });
 
           results.push({ success: true, data: photo });
@@ -194,6 +182,9 @@ export class PhotoController {
           data: results.length === 1 ? results[0].data : results.map((r) => r.data),
           errors: errors.length > 0 ? errors : undefined,
         });
+        if (this.aiDescriptionService.isEnabled()) {
+          void this.describeUploads(results.map((result) => result.data));
+        }
       } else {
         res.status(400).json({ success: false, error: 'All uploads failed', errors });
       }
@@ -260,6 +251,7 @@ export class PhotoController {
   }
 
   async list(req: Request, res: Response): Promise<void> {
+    res.setHeader('Cache-Control', 'no-store');
     try {
       if (!req.user) {
         res.status(401).json({ success: false, error: 'Not authenticated' });
@@ -603,6 +595,17 @@ export class PhotoController {
     } catch (error) {
       console.warn('AI description warning:', error instanceof Error ? error.message : 'unknown error');
       return undefined;
+    }
+  }
+
+  private async describeUploads(photos: Photo[]): Promise<void> {
+    for (const photo of photos) {
+      try {
+        const description = await this.describe(getPhotoViewFilename(photo));
+        if (description) await this.photoService.setUploadDescription(photo, description);
+      } catch (error) {
+        console.warn(`Could not save AI description for photo ${photo.id}:`, error);
+      }
     }
   }
 

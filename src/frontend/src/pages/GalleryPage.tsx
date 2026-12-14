@@ -40,8 +40,10 @@ export const GalleryPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [reloadCount, setReloadCount] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploading] = useState<'files' | 'camera' | null>(null);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -52,27 +54,37 @@ export const GalleryPage: React.FC = () => {
   const [isGenerateOpen, setIsGenerateOpen] = useState(false);
 
   useEffect(() => {
-    loadPhotos();
-  }, [page, activeFilters]);
-
-  const loadPhotos = async () => {
-    try {
+    const controller = new AbortController();
+    const loadPhotos = async () => {
       setIsLoading(true);
-      // Build query string with filters
-      const params = filterParams(activeFilters);
-      params.append('page', page.toString());
-      params.append('perPage', '20');
+      setLoadError(null);
+      try {
+        const params = filterParams(activeFilters);
+        params.append('page', page.toString());
+        params.append('perPage', '20');
 
-      const response = await apiClient.get<PaginatedResponse<Photo>>(
-        `/api/photos?${params.toString()}`
-      );
-      setPhotos(response.data);
-      setTotalPages(response.pagination.total_pages);
-    } catch (error) {
-      console.error('Failed to load photos:', error);
-    } finally {
-      setIsLoading(false);
-    }
+        const response = await apiClient.get<PaginatedResponse<Photo>>(
+          `/api/photos?${params.toString()}`, { signal: controller.signal }
+        );
+        if (controller.signal.aborted) return;
+        setPhotos(response.data);
+        setTotalPages(response.pagination.total_pages);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.error('Failed to load photos:', error);
+        setLoadError('Could not load photos. Please refresh to try again.');
+      } finally {
+        if (!controller.signal.aborted) setIsLoading(false);
+      }
+    };
+
+    void loadPhotos();
+    return () => controller.abort();
+  }, [page, activeFilters, reloadCount]);
+
+  const refreshAfterSave = () => {
+    setPage(1);
+    setReloadCount((count) => count + 1);
   };
 
   const handleSearch = (query: string) => {
@@ -105,7 +117,7 @@ export const GalleryPage: React.FC = () => {
     }
 
     try {
-      setUploading(true);
+      setUploading('files');
       const formData = new FormData();
       
       // Add all files
@@ -113,19 +125,18 @@ export const GalleryPage: React.FC = () => {
         formData.append('photo', file);
       });
 
-      const response = await apiClient.post('/api/photos/upload', formData, {
+      await apiClient.post('/api/photos/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
 
       // Refresh photos
       setUploadFiles([]);
-      setPage(1);
-      await loadPhotos();
+      refreshAfterSave();
     } catch (error) {
       console.error('Upload failed:', error);
       alert('Upload failed');
     } finally {
-      setUploading(false);
+      setUploading(null);
     }
   };
 
@@ -133,7 +144,7 @@ export const GalleryPage: React.FC = () => {
     const file = new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' });
     
     try {
-      setUploading(true);
+      setUploading('camera');
       const formData = new FormData();
       formData.append('photo', file);
       formData.append('title', `Photo ${new Date().toLocaleString()}`);
@@ -142,14 +153,12 @@ export const GalleryPage: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
 
-      // Refresh photos
-      setPage(1);
-      await loadPhotos();
+      refreshAfterSave();
     } catch (error) {
       console.error('Camera upload failed:', error);
       alert('Failed to save camera photo');
     } finally {
-      setUploading(false);
+      setUploading(null);
     }
   };
 
@@ -179,14 +188,6 @@ export const GalleryPage: React.FC = () => {
     }
   };
 
-  const handleGenerated = () => {
-    if (page === 1) {
-      loadPhotos();
-    } else {
-      setPage(1);
-    }
-  };
-
   const handleLogout = async () => {
     try {
       await logout();
@@ -210,6 +211,7 @@ export const GalleryPage: React.FC = () => {
               className="gallery-camera-btn"
               onClick={() => setIsCameraOpen(true)}
               title="Take a photo with camera"
+              disabled={uploading !== null}
             >
               📷
             </button>
@@ -240,17 +242,18 @@ export const GalleryPage: React.FC = () => {
             accept="image/*,.heic,.heif"
             multiple
             className="gallery-input-hidden"
-            disabled={uploading}
+            disabled={uploading !== null}
           />
           <label htmlFor="photo-input" className="gallery-upload-label">
             {uploadFiles.length > 0 
               ? `${uploadFiles.length} photo${uploadFiles.length === 1 ? '' : 's'} selected`
               : 'Choose photo...'}
           </label>
-          <Button onClick={handleUpload} isLoading={uploading} disabled={uploadFiles.length === 0}>
+          <Button onClick={handleUpload} isLoading={uploading === 'files'} disabled={uploading !== null || uploadFiles.length === 0}>
             Upload
           </Button>
         </div>
+        {uploading === 'camera' && <p role="status">Saving camera photo...</p>}
       </div>
 
       {/* Search and Filter Section */}
@@ -285,6 +288,7 @@ export const GalleryPage: React.FC = () => {
       {printError && <p className="gallery-print-error" role="alert">{printError}</p>}
 
       {/* Photo Grid */}
+      {loadError && <p className="gallery-print-error" role="alert">{loadError}</p>}
       <PhotoGrid photos={photos} isLoading={isLoading} onPhotoClick={handlePhotoClick} />
 
       {/* Pagination */}
@@ -314,7 +318,7 @@ export const GalleryPage: React.FC = () => {
       <ImageGenerationModal
         isOpen={isGenerateOpen}
         onClose={() => setIsGenerateOpen(false)}
-        onGenerated={handleGenerated}
+        onGenerated={refreshAfterSave}
       />
 
       {/* Camera Modal */}

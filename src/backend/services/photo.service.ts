@@ -100,6 +100,15 @@ export class PhotoService {
     };
   }
 
+  async setUploadDescription(photo: Photo, description: string): Promise<void> {
+    // The photo may have been deleted, edited, or described while AI was running.
+    await this.db.run(
+      `UPDATE photos SET ai_description = ?, updated_at = ?
+       WHERE id = ? AND user_id = ? AND edited_filename IS NULL AND ai_description IS NULL`,
+      [description, new Date().toISOString(), photo.id, photo.user_id]
+    );
+  }
+
   async listPhotos(
     userId: string,
     page: number = 1,

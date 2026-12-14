@@ -28,7 +28,7 @@ A desktop-first web app for archiving, organizing, and editing digital photos wi
 - **Supported formats**: JPEG, PNG, WebP, AVIF, GIF, and HEIC/HEIF (iPhone photos), plus Canon CRW/CR2, Nikon NEF, and Sony ARW raw files. Which raw files can be shown in the browser depends on what Sharp can decode.
 - **Keep originals**: the uploaded file is never modified. HEIC photos get an additional JPEG copy for viewing in the browser. Edits are saved as a separate version and can be reverted.
 - **EXIF metadata**: camera, lens, exposure, ISO, focal length, GPS, and dates are read automatically and shown in the photo info panel.
-- **AI descriptions**: a vision model (local Ollama, OpenAI, or Anthropic) writes a description of each upload. The AI provider is optional.
+- **AI descriptions**: an optional vision model (local Ollama, OpenAI, or Anthropic) writes descriptions in the background. Uploaded and camera photos appear in the gallery without waiting for a description.
 - **Organize & find**: titles, descriptions, and tags, plus text search and filters for tag, date range, camera model, and ISO.
 - **Edit**: in-browser editor with crop, rotate, brightness/contrast, saturation/hue, filters, and undo/redo.
 - **Export & print**: export to JPEG, PNG, WebP, AVIF, or TIFF with optional resize and watermark text, or download a PDF contact sheet of the photo plus its metadata.
@@ -204,7 +204,7 @@ All responses are JSON in the form `{ success, data?, error? }` unless noted. �
 |--------|------|------|-------------|
 | `GET` | `/` | 🔒 | List photos. Query: `page` (1), `perPage` (20), `sortBy` (`upload_date`\|`created_at`), `sortOrder` (`asc`\|`desc`), plus the filters below |
 | `GET` | `/options/filters` | 🔒 | Available tags, camera models, and ISO values for the filter panel |
-| `POST` | `/upload` | 🔒 | Upload photos as `multipart/form-data`: field `photo` (up to 50 files, 500 MB each) and optional `title`. Extracts EXIF data, creates a browser-viewable copy of HEIC files, and requests an AI description |
+| `POST` | `/upload` | 🔒 | Upload photos as `multipart/form-data`: field `photo` (up to 50 files, 500 MB each) and optional `title`. Extracts EXIF data and creates a browser-viewable copy of HEIC files before responding. AI descriptions, when enabled, are available on later reads once generated |
 | `POST` | `/generate` | 🔒 | Experimental: generate an image from `prompt` with the Ollama image model and add it to the gallery |
 | `GET` | `/print` | 🔒 | Download a PDF of every photo matching the filters (all pages of results). Returns `application/pdf` |
 | `GET` | `/:id` | 🔒 | Photo detail with EXIF data and tags |
@@ -498,13 +498,15 @@ Docker serves the built frontend and API on the same origin. Photo uploads and t
 
 1. Install Docker Desktop (Windows/macOS) or Docker Engine + Compose (Linux).
 2. Create `.env` from `.env.example`, then set two different strong values for `JWT_SECRET` and `REFRESH_TOKEN_SECRET`. `openssl rand -hex 32` generates a secret.
-3. Start the app:
+3. From the project folder (the one containing `docker-compose.yml`), build and start the app the first time:
 
    ```bash
    docker compose up -d --build
    ```
 
 4. Open [http://localhost:3000](http://localhost:3000). Check status with `docker compose ps` and logs with `docker compose logs -f`.
+
+After the first build, run `docker compose up` from the same folder to reuse the existing image and see logs in the terminal. Use `docker compose up -d` to run in the background instead. After pulling code changes, run `docker compose up -d --build` again so the container runs the updated app.
 
 The Compose file maps the app to port 3000 by default. Optional overrides can be set in `.env` or the shell:
 

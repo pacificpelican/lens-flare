@@ -19,6 +19,67 @@ const response = () => ({
 });
 const exists = (file) => access(file).then(() => true, () => false);
 
+test('camera uploads appear in fresh gallery results while AI descriptions are pending', { timeout: 5000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'lens-flare-camera-test-'));
+  const db = new SqliteDatabase(':memory:');
+  await db.init();
+  let releaseDescription;
+  const pendingDescription = new Promise((resolve) => { releaseDescription = resolve; });
+  let finishDescriptions;
+  const descriptionsFinished = new Promise((resolve) => { finishDescriptions = resolve; });
+  let finished = 0;
+  try {
+    await initializeSchema(db);
+    await db.run('INSERT INTO users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', ['user', 'test@example.com', 'hash', '2026', '2026']);
+    const photos = new PhotoService(db);
+    const setUploadDescription = photos.setUploadDescription.bind(photos);
+    photos.setUploadDescription = async (...args) => {
+      try {
+        await setUploadDescription(...args);
+      } finally {
+        if (++finished === 2) finishDescriptions();
+      }
+    };
+    const controller = new PhotoController(photos, new ExifService(), {
+      isEnabled: () => true,
+      generateDescription: () => pendingDescription,
+    }, directory);
+    const image = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#808080' } }).jpeg().toBuffer();
+    const user = { user_id: 'user' };
+    const capture = async (index) => {
+      const filename = `camera-${index}.jpg`;
+      await writeFile(path.join(directory, filename), image);
+      const result = response();
+      await controller.upload({
+        user,
+        body: { title: `Photo ${index}` },
+        files: [{ filename, originalname: filename, mimetype: 'image/jpeg', size: image.length }],
+      }, result);
+      assert.equal(result.statusCode, 201);
+      return result.body.data;
+    };
+
+    const first = await capture(1);
+    const second = await capture(2);
+    const gallery = response();
+    await controller.list({ user, query: {} }, gallery);
+    assert.equal(gallery.statusCode, 200);
+    assert.equal(gallery.headers['Cache-Control'], 'no-store');
+    assert.deepEqual(new Set(gallery.body.data.map((photo) => photo.id)), new Set([first.id, second.id]));
+    assert.ok(gallery.body.data.every((photo) => photo.ai_description === null));
+
+    await photos.updatePhoto(second.id, user.user_id, { aiDescription: 'Newer description' });
+    releaseDescription('AI description');
+    await descriptionsFinished;
+    assert.equal((await photos.getPhoto(first.id, user.user_id)).ai_description, 'AI description');
+    assert.equal((await photos.getPhoto(second.id, user.user_id)).ai_description, 'Newer description');
+  } finally {
+    releaseDescription(null);
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('migrates existing photo tables without the version columns', async () => {
   const db = new SqliteDatabase(':memory:');
   await db.init();
